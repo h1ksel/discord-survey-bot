@@ -19,6 +19,9 @@
 - Every admin command, button and modal checks admin rights in code (`permissions.py`).
 - Anonymous surveys: strip user ids/usernames before any LLM call or export.
 
+## Developer environment
+- Developer works on **macOS** (zsh, Homebrew). Give mac-specific instructions (`brew install python@3.12 ffmpeg`, `python3`, `cp`).
+
 ## Commands
 - Install: `pip install -r requirements.txt`
 - Run bot: `python main.py`
