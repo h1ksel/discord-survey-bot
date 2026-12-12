@@ -120,7 +120,7 @@ CREATE TABLE IF NOT EXISTS respondent_notes (
 # Columns a caller may change via update_* helpers (guards against SQL injection
 # through column names, since names can't be passed as ? parameters).
 _SURVEY_UPDATABLE = {
-    "title", "audience", "decision_goal", "is_anonymous", "status", "version",
+    "title", "raw_material", "audience", "decision_goal", "is_anonymous", "status", "version",
     "admin_channel_id", "draft_message_id", "public_channel_id", "public_message_id", "closed_at",
 }
 _SESSION_UPDATABLE = {
