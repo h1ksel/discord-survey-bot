@@ -218,3 +218,22 @@ REPORT_RECS_H = "## Рекомендації"
 REPORT_NOTES_H = "## Запитання респондентів до організаторів"
 REPORT_FOOTER = "_Усі числа пораховано програмою, не ШІ. Цитати перевірено дослівно._"
 REPORT_NO_OVERALL = "_Загальний підсумок ШІ недоступний — дивіться розділи за питаннями._"
+
+# --- /export CSV ---
+EXPORT_DESCRIPTION = "Вивантажити всі відповіді опитування в CSV (відкривається в Excel / Numbers)"
+EXPORT_PARAM = "опитування"
+EXPORT_PARAM_DESC = "Яке опитування вивантажити"
+EXPORT_NO_DATA = "Опитування **«{title}»** ще ніхто не почав проходити — вивантажувати поки нічого."
+EXPORT_READY = "📎 Відповіді опитування **«{title}»** ({count} респ.). {anon_line}"
+EXPORT_ANON_LINE = "Опитування анонімне: імена та Discord ID у файл не потрапили."
+EXPORT_NOT_ANON_LINE = "Опитування не анонімне: у файлі є імена та Discord ID."
+CSV_RESPONDENT = "Респондент"
+CSV_DISCORD_ID = "Discord ID"
+CSV_SESSION_STATUS = "Стан проходження"
+CSV_STARTED = "Дата початку"
+CSV_QUESTION = "Питання {n}: {text}"
+CSV_QUESTION_STATUS = "Питання {n} — статус"
+CSV_ANON_NAME = "Респондент #{n}"
+CSV_SESSION_STATUSES = {"completed": "завершено", "stopped": "зупинено", "in_progress": "проходить зараз"}
+CSV_ANSWER_STATUSES = {"full": "повна відповідь", "partial": "часткова відповідь", "skipped": "пропущено",
+                       "unanswered": "без відповіді", "clash": "суперечність (не уточнено)"}
