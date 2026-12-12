@@ -10,6 +10,14 @@
 - Step order: setup -> admin draft & approval -> basic DM/thread interview -> single-call LLM brain + 4 edge cases -> voice STT -> summary, anonymity, persistence, CSV export.
 - Keep code modular and explainable: the developer must be able to explain every part.
 - After each step: run `pytest` (MOCK_LLM=1), then `/code-review`.
+- After EVERY code change, end the reply with the full restart command (no comments inside commands):
+  ```
+  pkill -f "main.py"
+  cd /Users/Dmytro/Documents/GitHub/discord-survey-bot
+  git pull
+  source .venv/bin/activate
+  python main.py
+  ```
 
 ## Architecture
 - `brain.py`, `summary.py`, `schemas.py`, `db.py`, `llm.py` must NOT import `discord`.
