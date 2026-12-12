@@ -170,3 +170,30 @@ async def test_unknown_question_id_is_ignored():
 async def test_failed_analysis_changes_nothing():
     r = await brain.process_user_turn(None, Q, session(1), answers(), "щось", FixedLLM(None))
     assert r.answer_updates == [] and r.session_updates == {} and r.messages == [texts.UNCERTAIN]
+
+
+# ---------- Scenario 4 guards ----------
+def _clash_analysis(qid, prev):
+    a = analysis(ExtractedAnswer(question_id=2, extracted_text="10 хв", is_complete=True,
+                                 missing_info_hint=None, followup_question=None))
+    a.contradiction = Contradiction(has_contradiction=True, conflicting_question_id=qid, previous_phrase=prev,
+                                    new_phrase="майже не ходжу", clarification_question=None)
+    return a
+
+
+async def test_empty_quote_falls_back_to_saved_answer():
+    saved = answers(q1=("full", 0))
+    saved[0].answer_text = "ходжу щодня"
+    r = await brain.process_user_turn(None, Q, session(2), saved, "x", FixedLLM(_clash_analysis(1, "")))
+    assert "«ходжу щодня»" in r.messages[-1]
+
+
+async def test_clash_on_current_question_is_ignored():
+    r = await brain.process_user_turn(None, Q, session(2), answers(q1=("full", 0), q2=("partial", 1)), "x",
+                                      FixedLLM(_clash_analysis(2, "довго")))
+    assert not r.session_updates.get("pending_clash_json")
+
+
+async def test_rephrase_counter_resets_on_next_question():
+    r = await brain.process_user_turn(None, Q, session(1), answers(), "Ходжу щодня", MockLLM())
+    assert r.session_updates["rephrase_count"] == 0
