@@ -16,7 +16,7 @@ def build_public_embed(survey: Survey, question_count: int) -> discord.Embed:
     embed = discord.Embed(
         title=texts.PUBLIC_TITLE.format(title=survey.title)[:256],
         description=texts.PUBLIC_DESCRIPTION.format(
-            count=question_count, minutes=minutes,
+            intro=survey.intro or texts.DEFAULT_INTRO, count=question_count, minutes=minutes,
             anon_line=texts.ANON_LINE_YES if survey.is_anonymous else texts.ANON_LINE_NO),
         color=PUBLIC_COLOR,
     )

@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS surveys (
     raw_material       TEXT    NOT NULL,
     audience           TEXT,
     decision_goal      TEXT,
+    intro              TEXT,
     is_anonymous       INTEGER NOT NULL DEFAULT 1 CHECK (is_anonymous IN (0, 1)),
     status             TEXT    NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'active', 'closed')),
     version            INTEGER NOT NULL DEFAULT 1,
@@ -120,7 +121,7 @@ CREATE TABLE IF NOT EXISTS respondent_notes (
 # Columns a caller may change via update_* helpers (guards against SQL injection
 # through column names, since names can't be passed as ? parameters).
 _SURVEY_UPDATABLE = {
-    "title", "raw_material", "audience", "decision_goal", "is_anonymous", "status", "version",
+    "title", "raw_material", "intro", "audience", "decision_goal", "is_anonymous", "status", "version",
     "admin_channel_id", "draft_message_id", "public_channel_id", "public_message_id", "closed_at",
 }
 _SESSION_UPDATABLE = {
@@ -144,8 +145,17 @@ class Database:
         if path != ":memory:":
             await conn.execute("PRAGMA journal_mode = WAL")  # safer concurrent reads
         await conn.executescript(SCHEMA)
+        await cls._migrate(conn)
         await conn.commit()
         return cls(conn)
+
+    @staticmethod
+    async def _migrate(conn: aiosqlite.Connection) -> None:
+        """Add columns introduced after the first release to existing DB files."""
+        async with conn.execute("PRAGMA table_info(surveys)") as cur:
+            columns = {row["name"] for row in await cur.fetchall()}
+        if "intro" not in columns:
+            await conn.execute("ALTER TABLE surveys ADD COLUMN intro TEXT")
 
     async def close(self) -> None:
         await self.conn.close()

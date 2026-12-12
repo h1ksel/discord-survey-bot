@@ -27,7 +27,12 @@ STEP 2 — DESIGN (only if sufficient): needs_clarification=false, produce 4 to 
   completion_criteria: a concrete, checkable rule for a COMPLETE answer
      (e.g. "Є число або діапазон хвилин", "Названо хоча б одну конкретну причину");
   q_type: open | number | scale | yes_no.
-- title: short survey title.
+- title: short survey title that names the topic (e.g. "Черга в їдальні головного корпусу").
+- intro: 1-2 neutral sentences for RESPONDENTS explaining what the survey is about and why their
+  answers matter (e.g. "Ми хочемо зрозуміти, наскільки довгою є черга в їдальні на великій перерві,
+  щоб обрати, як її скоротити."). Do not reveal a preferred answer.
+- Questions must be self-explanatory for someone who did NOT read the admin material: name the
+  subject explicitly (bad: "Як часто ви з цим стикаєтеся?"; good: "Як часто ви обідаєте в їдальні?").
 - detected_audience / detected_decision_goal: what you understood, or null.
 
 LANGUAGE: every text field (title, questions, goals, criteria, notes, clarification questions) MUST be
