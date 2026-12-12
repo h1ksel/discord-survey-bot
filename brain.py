@@ -187,7 +187,7 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
             continue
         other = a_by_id.get(ex.question_id)
         if other and other.status in DONE_STATUSES:
-            continue  # never overwrite a finished answer silently (contradictions: step 5b)
+            continue  # never overwrite a finished answer silently
         status = "full" if ex.is_complete else "partial"
         result.answer_updates.append(AnswerUpdate(ex.question_id, {
             "answer_text": ex.extracted_text, "status": status, "source": "slot_fill"}))

@@ -41,6 +41,6 @@ python main.py
 2. **OAuth2 → URL Generator**: scopes `bot` + `applications.commands`; права: Send Messages, Embed Links, Attach Files, Create Private Threads, Send Messages in Threads, Read Message History, а для `/setup` ще **Manage Channels**, **Manage Roles**, **Manage Messages** (закріпити привітання).
 3. `DEV_GUILD_ID` у `.env` — слеш-команди з'являться на вашому сервері одразу.
 
-## Зображення для GitHub
+## Скриншоти
 
-`docs/social-preview.png` (1280×640) і заглушки скриншотів у `docs/screenshots/` генерує `python docs/make_images.py`. Щоб замінити заглушку, збережіть справжній скриншот під тим самим ім'ям.
+Щоб замінити заглушку в `docs/screenshots/`, збережіть справжній скриншот під тим самим ім'ям.
