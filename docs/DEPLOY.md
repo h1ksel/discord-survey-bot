@@ -36,18 +36,26 @@
 
 У списку VM натисніть **SSH** — відкриється термінал у браузері. Далі все виконується в ньому.
 
-Репозиторій приватний, тому дайте машині ключ лише для читання:
+Якщо репозиторій **публічний**:
+
+```bash
+git clone https://github.com/h1ksel/discord-survey-bot.git
+cd discord-survey-bot
+```
+
+Якщо репозиторій **приватний**, спершу дайте машині ключ лише для читання:
 
 ```bash
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519
 cat ~/.ssh/id_ed25519.pub
 ```
 
-Скопіюйте виведений рядок: GitHub → репозиторій → **Settings → Deploy keys → Add deploy key** (без галочки *Allow write access*).
+Скопіюйте виведений рядок: GitHub → репозиторій → **Settings → Deploy keys → Add deploy key** (без галочки *Allow write access*),
+а клонуйте так: `git clone git@github.com:h1ksel/discord-survey-bot.git && cd discord-survey-bot`.
+
+Далі в обох випадках:
 
 ```bash
-git clone git@github.com:h1ksel/discord-survey-bot.git
-cd discord-survey-bot
 bash deploy/install.sh
 ```
 
