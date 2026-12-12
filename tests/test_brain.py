@@ -228,3 +228,9 @@ async def test_answer_only_to_other_question_reasks_current_without_followup():
     assert [u.question_id for u in result.answer_updates] == [2]
     assert result.next_question.id == 1
     assert result.messages[-1] == texts.SLOT_ONLY_BACK.format(n=1)
+
+
+def test_undo_words():
+    assert brain.classify_command("Назад!") == "undo"
+    assert brain.classify_command("змінити відповідь") == "undo"
+    assert brain.classify_command("хочу змінити ціни") is None
