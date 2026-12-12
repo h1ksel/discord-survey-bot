@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     created_at          TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at          TEXT    NOT NULL DEFAULT (datetime('now')),
     undo_json           TEXT,
+    full_name           TEXT,
     UNIQUE (survey_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_channel ON sessions(channel_id, status);
@@ -138,7 +139,7 @@ _SURVEY_UPDATABLE = {
 }
 _SESSION_UPDATABLE = {
     "status", "current_question_id", "rephrase_count", "pending_clash_json", "channel_id", "channel_type",
-    "undo_json",
+    "undo_json", "full_name",
 }
 _GUILD_SETTINGS = {"organizer_role_id", "survey_channel_id", "admin_channel_id", "results_channel_id",
                    "reports_channel_id", "questions_channel_id"}
@@ -175,6 +176,8 @@ class Database:
             columns = {row["name"] for row in await cur.fetchall()}
         if "undo_json" not in columns:
             await conn.execute("ALTER TABLE sessions ADD COLUMN undo_json TEXT")
+        if "full_name" not in columns:
+            await conn.execute("ALTER TABLE sessions ADD COLUMN full_name TEXT")
         async with conn.execute("PRAGMA table_info(guild_settings)") as cur:
             columns = {row["name"] for row in await cur.fetchall()}
         for col in ("results_channel_id", "reports_channel_id", "questions_channel_id"):

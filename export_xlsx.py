@@ -5,7 +5,7 @@ Sheets:
   «Відповіді» — one row per respondent; columns П1…Пn; the cell shows the answer text and its
                 fill colour shows the status (green full, yellow partial, grey skipped, red none).
   «Питання»   — full question texts with counts per status (computed here) and the colour legend.
-Anonymous surveys: «Респондент #N», no Discord ID — same rules as the CSV.
+Identity columns and anonymity rules are shared with the CSV (export.identity_*).
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
 import texts
-from export import safe_cell
+from export import identity_cells, identity_header, safe_cell
 from models import Answer, Question, Session, Survey
 
 _FILL = {s: PatternFill("solid", fgColor=c) for s, c in {
@@ -53,15 +53,12 @@ def build_xlsx(survey: Survey, questions: list[Question], sessions: list[Session
     wb = Workbook()
     ws = wb.active
     ws.title = texts.XLSX_SHEET_ANSWERS
-    meta = [texts.CSV_RESPONDENT] + ([] if survey.is_anonymous else [texts.CSV_DISCORD_ID]) + \
-        [texts.CSV_SESSION_STATUS, texts.CSV_STARTED]
+    meta = identity_header(survey) + [texts.CSV_SESSION_STATUS, texts.CSV_STARTED]
     _header(ws, meta + [texts.XLSX_Q_SHORT.format(n=q.order_index) for q in questions])
 
     counts = {q.id: Counter() for q in questions}
     for n, s in enumerate(sessions, 1):
-        who = [texts.CSV_ANON_NAME.format(n=n)] if survey.is_anonymous else \
-            [s.username or texts.REPORT_UNKNOWN_NAME, str(s.user_id)]
-        row = who + [texts.CSV_SESSION_STATUSES.get(s.status, s.status), (s.created_at or "")[:10]]
+        row = identity_cells(survey, s, n) + [texts.CSV_SESSION_STATUSES.get(s.status, s.status), (s.created_at or "")[:10]]
         ws.append([safe_cell(v) for v in row])
         r = ws.max_row
         for i, q in enumerate(questions, len(meta) + 1):

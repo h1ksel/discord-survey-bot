@@ -5,6 +5,7 @@ One row per respondent, one column per question: «answer: status» («30 хви
 - Encoding utf-8-sig (BOM) so Excel shows Cyrillic correctly; ';' separator, which Excel with a
   Ukrainian/Russian locale expects (Numbers and Google Sheets detect it too).
 - Anonymous survey: no names, no Discord ids, just «Респондент #N».
+  Otherwise: «Ім'я та прізвище» (asked by the bot), Discord name and Discord ID.
 - Cells that start with = + - @ are prefixed with ' so a spreadsheet never runs them as formulas.
 """
 from __future__ import annotations
@@ -28,12 +29,23 @@ def safe_cell(value: object) -> str:
 
 
 def header(survey: Survey, questions: list[Question]) -> list[str]:
-    cols = [texts.CSV_RESPONDENT]
-    if not survey.is_anonymous:
-        cols.append(texts.CSV_DISCORD_ID)
+    cols = identity_header(survey)
     cols += [texts.CSV_SESSION_STATUS, texts.CSV_STARTED]
     cols += [texts.CSV_QUESTION.format(n=q.order_index, text=q.text) for q in questions]
     return cols
+
+
+def identity_header(survey: Survey) -> list[str]:
+    """Who-columns: anonymous «Респондент», otherwise full name + Discord name + Discord ID."""
+    if survey.is_anonymous:
+        return [texts.CSV_RESPONDENT]
+    return [texts.CSV_FULL_NAME, texts.CSV_DISCORD_NAME, texts.CSV_DISCORD_ID]
+
+
+def identity_cells(survey: Survey, s: Session, n: int) -> list[str]:
+    if survey.is_anonymous:
+        return [texts.CSV_ANON_NAME.format(n=n)]  # nothing that identifies the person
+    return [s.full_name or texts.CSV_NO_TEXT, s.username or texts.REPORT_UNKNOWN_NAME, str(s.user_id)]
 
 
 def answer_cell(a: Answer | None) -> str:
@@ -51,10 +63,7 @@ def rows(survey: Survey, questions: list[Question], sessions: list[Session],
         by_session.setdefault(a.session_id, {})[a.question_id] = a
     out = []
     for n, s in enumerate(sessions, 1):
-        if survey.is_anonymous:
-            row = [texts.CSV_ANON_NAME.format(n=n)]  # nothing that identifies the person
-        else:
-            row = [s.username or texts.REPORT_UNKNOWN_NAME, str(s.user_id)]
+        row = identity_cells(survey, s, n)
         row += [texts.CSV_SESSION_STATUSES.get(s.status, s.status), (s.created_at or "")[:10] or texts.CSV_NO_TEXT]
         mine = by_session.get(s.id, {})
         row += [answer_cell(mine.get(q.id)) for q in questions]

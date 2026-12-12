@@ -167,9 +167,16 @@ class People:
 
     @classmethod
     def build(cls, sessions: list[Session], answers: list[Answer]) -> "People":
-        by_session = {s.id: s.username or texts.REPORT_UNKNOWN_NAME for s in sessions}
+        by_session = {s.id: s.display_name or texts.REPORT_UNKNOWN_NAME for s in sessions}
         return cls(by_session, {a.id: by_session.get(a.session_id, texts.REPORT_UNKNOWN_NAME) for a in answers},
                    sessions)
+
+
+def _person_label(s: Session) -> str:
+    """Participants list: «Олена Коваленко (olena_k)»; just the Discord name if no full name was given."""
+    if s.full_name and s.username:
+        return texts.REPORT_PERSON_NAME.format(full_name=s.full_name, username=s.username)
+    return s.display_name or texts.REPORT_UNKNOWN_NAME
 
 
 # ---------- orchestration ----------
@@ -234,7 +241,7 @@ def render_markdown(survey: Survey, stats: SurveyStats, questions: list[Question
            texts.REPORT_PARTICIPANTS_H, _participants(stats), ""]
     if people:  # non-anonymous: who took part
         out += _section(texts.REPORT_PEOPLE_H, [texts.REPORT_PERSON.format(
-            name=people.by_session[s.id], status=texts.REPORT_SESSION_STATUS.get(s.status, s.status))
+            name=_person_label(s), status=texts.REPORT_SESSION_STATUS.get(s.status, s.status))
             for s in people.sessions])
     out += [texts.REPORT_MAIN_H, overall.executive_summary if overall else texts.REPORT_NO_OVERALL, ""]
     for q in questions:

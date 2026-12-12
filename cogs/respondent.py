@@ -242,7 +242,7 @@ class RespondentCog(commands.Cog):
         if channel is None:
             return
         order = {q.id: q.order_index for q in await db.get_questions(survey.id)}
-        who = texts.NOTE_ANON if survey.is_anonymous else (session.username or texts.REPORT_UNKNOWN_NAME)
+        who = texts.NOTE_ANON if survey.is_anonymous else (session.display_name or texts.REPORT_UNKNOWN_NAME)
         for qid, note in notes:
             try:
                 await channel.send(texts.NOTE_FORWARD.format(title=survey.title, n=order.get(qid, "—"),
