@@ -294,6 +294,13 @@ class Database:
             "ORDER BY updated_at DESC LIMIT 1", (channel_id,))
         return Session.from_row(row) if row else None
 
+    async def get_user_active_dm_session(self, user_id: int) -> Session | None:
+        """An in-progress DM interview of this user in any survey (one at a time in DM)."""
+        row = await self._fetchone(
+            "SELECT * FROM sessions WHERE user_id = ? AND status = 'in_progress' AND channel_type = 'dm' "
+            "ORDER BY updated_at DESC LIMIT 1", (user_id,))
+        return Session.from_row(row) if row else None
+
     async def list_sessions(self, survey_id: int) -> list[Session]:
         rows = await self._fetchall("SELECT * FROM sessions WHERE survey_id = ? ORDER BY id", (survey_id,))
         return [Session.from_row(r) for r in rows]
