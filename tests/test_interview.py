@@ -80,3 +80,38 @@ async def test_admin_can_retake_completed_survey(db, active_survey):
     assert entry.kind == "new" and await db.get_session_by_id(session.id) is None
     new_session, _ = await interview.begin(db, active_survey, 42, "admin", 901, "thread")
     assert all(a.status == "unanswered" for a in await db.get_answers(new_session.id))
+
+
+async def test_counter_question_saves_note_not_answer(db, active_survey):
+    session, _ = await interview.begin(db, active_survey, 42, "u", 900, "thread")
+    result = await interview.handle_text(db, LLM, session, "А оплата карткою буде?")
+    assert "адміністратору" in " ".join(result.messages)
+    answers = await db.get_answers(session.id)
+    assert all(a.status == "unanswered" for a in answers)
+    notes = await db._fetchall("SELECT note FROM respondent_notes WHERE session_id = ?", (session.id,))
+    assert notes[0]["note"] == "А оплата карткою буде?"
+    assert (await db.get_session_by_id(session.id)).rephrase_count == 1
+
+
+async def test_contradiction_flow_end_to_end(db, active_survey):
+    session, _ = await interview.begin(db, active_survey, 42, "u", 900, "thread")
+    await interview.handle_text(db, LLM, session, "Ходжу щодня")  # Q1
+    session = await db.get_session_by_id(session.id)
+    r = await interview.handle_text(db, LLM, session, "Та я майже не ходжу, стою хвилин 10")  # Q2
+    assert "«Ходжу щодня»".lower() in r.messages[-1].lower()
+    session = await db.get_session_by_id(session.id)
+    assert session.pending_clash["conflicting_question_id"] == (await db.get_questions(active_survey.id))[0].id
+    q1 = (await db.get_answers(session.id))[0]
+    assert q1.status == "clash" and q1.clash_count == 1
+
+    # restart in the middle: resume re-asks the clash question
+    resumed = await interview.resume(db, session)
+    assert "Хочу записати правильно" in resumed.messages[-1]
+
+    r = await interview.handle_text(db, LLM, session, "Насправді щодня, просто хворів")
+    session = await db.get_session_by_id(session.id)
+    answers = await db.get_answers(session.id)
+    assert session.pending_clash is None
+    assert answers[0].status == "full" and "щодня" in answers[0].answer_text
+    assert answers[1].status == "full"  # minutes were kept provisionally
+    assert r.next_question.order_index == 3

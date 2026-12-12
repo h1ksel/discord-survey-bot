@@ -8,8 +8,13 @@ Per message: fast path (стоп/пропустити) without LLM, otherwise ex
 llm.analyze_reply() call. Gemini only *describes* the message; the deterministic
 rules below (caps, statuses, what to ask next) are decided here in Python.
 
-Implemented: Scenario 1 (incomplete answer -> follow-ups, max 2) and
-Scenario 3 (several answers at once -> slot filling). Scenarios 2 and 4 come in step 5b.
+Order of checks for one message:
+  0. fast path: стоп / пропустити (no LLM)
+  1. pending clash -> resolve it (Scenario 4, second half)
+  2. counter-question -> rephrase, save nothing (Scenario 2)
+  3. slot filling for other questions (Scenario 3)
+  4. explicit contradiction with a saved answer -> ask, quoting both phrases (Scenario 4)
+  5. current answer complete? else follow-up, max 2 (Scenario 1)
 """
 from __future__ import annotations
 
@@ -18,6 +23,7 @@ import re
 from dataclasses import dataclass, field
 
 import texts
+from config import MAX_REPHRASES
 from llm import LLM, LLMRateLimited
 from models import Answer, Question, Session, Survey
 from schemas import ExtractedAnswer
@@ -44,6 +50,7 @@ class TurnResult:
     session_updates: dict = field(default_factory=dict)
     next_question: Question | None = None  # question to ask now (with Skip/Stop buttons)
     finished: bool = False
+    admin_notes: list[tuple[int | None, str]] = field(default_factory=list)  # (question_id, note)
 
 
 # ---------- small pure helpers ----------
@@ -108,8 +115,16 @@ def process_skip(questions: list[Question], session: Session, answers: list[Answ
     if cur is None:
         return _advance(result, questions, answers, set())
     result.answer_updates.append(AnswerUpdate(cur.id, {"status": "skipped"}))
+    clash = session.pending_clash
+    if clash:  # skipping while a clash is open: keep the old answer as it was
+        result.answer_updates.append(AnswerUpdate(clash["conflicting_question_id"], {"status": "full"}))
+        result.session_updates["pending_clash_json"] = None
     result.messages.append(texts.SKIPPED)
     return _advance(result, questions, answers, {cur.id})
+
+
+def clash_question(clash: dict) -> str:
+    return texts.CLASH_ASK.format(old=clash["old_phrase"], new=clash["new_phrase"])
 
 
 def process_stop() -> TurnResult:
@@ -140,6 +155,15 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
 
     q_by_id = {q.id: q for q in questions}
     a_by_id = {a.question_id: a for a in answers}
+
+    # ---- Scenario 4 (second half): the user answers our clash question ----
+    if session.pending_clash:
+        return _resolve_clash(session, analysis, q_by_id, questions, answers)
+
+    # ---- Scenario 2: counter-question / misunderstanding -> save nothing ----
+    if analysis.is_clarification_question:
+        return _handle_clarification(session, cur, analysis, questions, answers)
+
     result = TurnResult()
     closed: set[int] = set()  # questions completed by this message
 
@@ -163,6 +187,22 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
             q = q_by_id[ex.question_id]
             result.messages.append(texts.SLOT_FILLED.format(n=q.order_index, text=q.text))
         log.info("session #%d: slot-filled Q%d (%s)", session.id, q_by_id[ex.question_id].order_index, status)
+
+    # ---- Scenario 4: explicit contradiction with a SAVED answer ----
+    clash = _validated_clash(analysis, a_by_id, q_by_id, cur)
+    if clash:
+        old_answer = a_by_id[clash["conflicting_question_id"]]
+        result.answer_updates.append(AnswerUpdate(clash["conflicting_question_id"], {
+            "status": "clash", "clash_count": old_answer.clash_count + 1}))
+        if extracted_cur is not None:  # keep the new info provisionally, without spending a follow-up
+            result.answer_updates.append(AnswerUpdate(cur.id, {
+                "answer_text": extracted_cur.extracted_text,
+                "status": "full" if extracted_cur.is_complete else "partial", "source": "direct"}))
+        result.session_updates["pending_clash_json"] = clash
+        result.messages.append(clash_question(clash))
+        log.info("session #%d: contradiction Q%d «%s» vs «%s»", session.id,
+                 q_by_id[clash["conflicting_question_id"]].order_index, clash["old_phrase"], clash["new_phrase"])
+        return result  # wait for the respondent's clarification
 
     # ---- Scenario 1: is the CURRENT question answered completely? ----
     cur_answer = a_by_id.get(cur.id)
@@ -192,4 +232,70 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
         log.info("session #%d: Q%d still incomplete after %d follow-ups -> move on",
                  session.id, cur.order_index, used)
 
+    return _advance(result, questions, answers, closed)
+
+
+# ---------- Scenario 2 & 4 helpers ----------
+def _handle_clarification(session: Session, cur: Question, analysis, questions, answers) -> TurnResult:
+    """Answer the counter-question, rephrase, save NOTHING; cap rephrases at MAX_REPHRASES."""
+    result = TurnResult()
+    if analysis.admin_note:
+        result.admin_notes.append((cur.id, analysis.admin_note))
+    if analysis.clarification_reply:
+        result.messages.append(analysis.clarification_reply)
+    if session.rephrase_count < MAX_REPHRASES:
+        result.messages.append(analysis.rephrased_question or texts.REPHRASE_FALLBACK.format(question=cur.text))
+        result.session_updates["rephrase_count"] = session.rephrase_count + 1
+        log.info("session #%d: Q%d counter-question -> rephrase %d/%d", session.id, cur.order_index,
+                 session.rephrase_count + 1, MAX_REPHRASES)
+        return result
+    # Limit reached: don't loop forever — skip the question politely.
+    log.info("session #%d: Q%d rephrase limit reached -> skipped", session.id, cur.order_index)
+    result.answer_updates.append(AnswerUpdate(cur.id, {"status": "skipped"}))
+    result.messages.append(texts.REPHRASE_LIMIT_SKIPPED)
+    return _advance(result, questions, answers, {cur.id})
+
+
+def _validated_clash(analysis, a_by_id: dict, q_by_id: dict, cur: Question) -> dict | None:
+    """Accept a contradiction only if it points to a real saved answer (anti-false-positive)."""
+    c = analysis.contradiction
+    if not c.has_contradiction or c.conflicting_question_id not in q_by_id:
+        return None
+    old = a_by_id.get(c.conflicting_question_id)
+    if old is None or old.status not in ("full", "partial") or not old.answer_text:
+        log.info("contradiction ignored: Q%s has no saved answer", c.conflicting_question_id)
+        return None
+    old_phrase = c.previous_phrase or ""
+    if old_phrase.lower() not in old.answer_text.lower():  # quote must really exist
+        old_phrase = old.answer_text
+    return {"conflicting_question_id": c.conflicting_question_id, "current_question_id": cur.id,
+            "old_phrase": old_phrase.strip(), "new_phrase": (c.new_phrase or "").strip() or "—"}
+
+
+def _resolve_clash(session: Session, analysis, q_by_id: dict, questions, answers) -> TurnResult:
+    """Apply the clarification, clear the clash, continue with the next open question."""
+    clash = session.pending_clash
+    conflicting, current = clash["conflicting_question_id"], clash["current_question_id"]
+    result = TurnResult(session_updates={"pending_clash_json": None})
+
+    res = analysis.clash_resolution
+    corrected = {u.question_id: u.corrected_text for u in res.updated_answers if u.question_id in q_by_id}
+    if res.resolved and corrected:
+        result.messages.append(texts.CLASH_THANKS)
+    else:  # unclear -> the latest statement wins; no second round of questions
+        corrected = {conflicting: clash["new_phrase"]}
+        result.messages.append(texts.CLASH_ACCEPT_LATEST)
+    for qid, text in corrected.items():
+        result.answer_updates.append(AnswerUpdate(qid, {"answer_text": text, "status": "full"}))
+
+    # Nothing may stay in 'clash' status.
+    status = {a.question_id: a.status for a in answers}
+    for qid in {conflicting, current} - set(corrected):
+        if status.get(qid) == "clash":
+            result.answer_updates.append(AnswerUpdate(qid, {"status": "full"}))
+            status[qid] = "full"
+    status.update({qid: "full" for qid in corrected})
+
+    log.info("session #%d: clash resolved=%s, corrected=%s", session.id, res.resolved, list(corrected))
+    closed = {qid for qid in (conflicting, current, *corrected) if status.get(qid) == "full"}
     return _advance(result, questions, answers, closed)
