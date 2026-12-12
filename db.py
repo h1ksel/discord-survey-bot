@@ -260,18 +260,22 @@ class Database:
         Raises sqlite3.IntegrityError if (survey_id, user_id) already exists:
         callers should look up with get_session() first.
         """
-        cur = await self.conn.execute(
-            """INSERT INTO sessions (survey_id, user_id, username, channel_id, channel_type)
-               VALUES (?, ?, ?, ?, ?)""",
-            (survey_id, user_id, username, channel_id, channel_type),
-        )
-        session_id = cur.lastrowid
-        await self.conn.execute(
-            """INSERT INTO answers (session_id, question_id)
-               SELECT ?, id FROM questions WHERE survey_id = ?""",
-            (session_id, survey_id),
-        )
-        await self.conn.commit()
+        try:
+            cur = await self.conn.execute(
+                """INSERT INTO sessions (survey_id, user_id, username, channel_id, channel_type)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (survey_id, user_id, username, channel_id, channel_type),
+            )
+            session_id = cur.lastrowid
+            await self.conn.execute(
+                """INSERT INTO answers (session_id, question_id)
+                   SELECT ?, id FROM questions WHERE survey_id = ?""",
+                (session_id, survey_id),
+            )
+            await self.conn.commit()
+        except Exception:
+            await self.conn.rollback()  # never leave a half-created session behind
+            raise
         return await self.get_session_by_id(session_id)  # type: ignore[arg-type,return-value]
 
     async def get_session(self, survey_id: int, user_id: int) -> Session | None:
