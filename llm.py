@@ -1,7 +1,7 @@
 """Gemini wrapper with JSON resilience and decision logging.
 
-Public surface: generate_survey, edit_survey_draft, analyze_reply.
-transcribe_audio / summarize_survey are added in steps 6-7.
+Public surface: generate_survey, edit_survey_draft, analyze_reply, transcribe_audio.
+summarize_survey is added in step 7.
 No Discord imports here.
 """
 from __future__ import annotations
@@ -10,14 +10,14 @@ import json
 import logging
 import re
 from dataclasses import dataclass
-from typing import Protocol, TypeVar
+from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
 import prompts
 from config import Config
 from models import Answer, NewQuestion, Question
-from schemas import DraftEdit, ReplyAnalysis, SurveyDraft
+from schemas import DraftEdit, ReplyAnalysis, SurveyDraft, Transcript
 
 log = logging.getLogger(__name__)
 
@@ -108,6 +108,8 @@ class LLM(Protocol):
                             answers: list[Answer], user_message: str,
                             pending_clash: dict | None) -> ReplyAnalysis | None: ...
 
+    async def transcribe_audio(self, data: bytes, mime_type: str) -> Transcript | None: ...
+
 
 # ---------- real Gemini ----------
 class GeminiLLM:
@@ -117,9 +119,12 @@ class GeminiLLM:
         self._client = genai.Client(api_key=api_key)
         self._model = model
 
-    async def _structured(self, purpose: str, schema: type[T], system: str, user_content: str,
+    async def _structured(self, purpose: str, schema: type[T], system: str, user_content: Any,
                           temperature: float = 0.4) -> T | None:
-        """One structured call with one retry. Returns None if both attempts fail."""
+        """One structured call with one retry. Returns None if both attempts fail.
+
+        user_content is a string, or a list of parts (text + audio) for transcription.
+        """
         from google.genai import errors, types
 
         config = types.GenerateContentConfig(
@@ -190,6 +195,15 @@ class GeminiLLM:
         if analysis:
             log.info("analyze_reply: %s", analysis.reasoning)
         return analysis
+
+
+    async def transcribe_audio(self, data: bytes, mime_type: str) -> Transcript | None:
+        """Speech -> text. Separate from analyze_reply: the text then goes through the normal pipeline."""
+        from google.genai import types
+
+        contents = [types.Part.from_bytes(data=data, mime_type=mime_type), "Transcribe this voice message."]
+        return await self._structured("transcribe_audio", Transcript, prompts.TRANSCRIBE_AUDIO, contents,
+                                      temperature=0.0)
 
 
 def create_llm(config: Config) -> LLM:

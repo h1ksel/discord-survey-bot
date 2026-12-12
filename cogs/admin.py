@@ -7,10 +7,11 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+import audio
 import drafts
 import texts
 from views.common import ensure_admin
-from views.modals import SurveyMaterialModal
+from views.modals import SurveyMaterialModal, send_new_draft
 from views.public_view import build_closed_embed, build_take_view
 
 log = logging.getLogger(__name__)
@@ -33,14 +34,37 @@ class AdminCog(commands.Cog):
     # ---------- /survey ----------
     @app_commands.command(name="survey", description=texts.SURVEY_DESCRIPTION)
     @app_commands.guild_only()
-    @app_commands.rename(anonymous=texts.SURVEY_PARAM_ANON, channel=texts.SURVEY_PARAM_CHANNEL)
-    @app_commands.describe(anonymous=texts.SURVEY_PARAM_ANON_DESC, channel=texts.SURVEY_PARAM_CHANNEL_DESC)
+    @app_commands.rename(anonymous=texts.SURVEY_PARAM_ANON, channel=texts.SURVEY_PARAM_CHANNEL,
+                         voice=texts.SURVEY_PARAM_VOICE)
+    @app_commands.describe(anonymous=texts.SURVEY_PARAM_ANON_DESC, channel=texts.SURVEY_PARAM_CHANNEL_DESC,
+                           voice=texts.SURVEY_PARAM_VOICE_DESC)
     async def survey(self, interaction: discord.Interaction, anonymous: bool,
-                     channel: discord.TextChannel) -> None:
-        """Open the material modal. Admin check happens here AND again on submit."""
+                     channel: discord.TextChannel, voice: discord.Attachment | None = None) -> None:
+        """Text material -> modal. Voice material -> transcribe, show «Почув: …», build the draft."""
         if not await ensure_admin(interaction):
             return
-        await interaction.response.send_modal(SurveyMaterialModal(anonymous, channel.id))
+        if voice is None:
+            await interaction.response.send_modal(SurveyMaterialModal(anonymous, channel.id))
+            return
+        mime = audio.audio_mime(voice.content_type, voice.filename)
+        if mime is None:
+            await interaction.response.send_message(texts.ADMIN_VOICE_NOT_AUDIO, ephemeral=True)
+            return
+        if voice.size > audio.MAX_AUDIO_BYTES:
+            await interaction.response.send_message(texts.VOICE_ERRORS["too_big"], ephemeral=True)
+            return
+        await interaction.response.defer(thinking=True)
+        try:
+            data = await voice.read()  # in memory only
+        except discord.HTTPException:
+            await interaction.followup.send(texts.VOICE_ERRORS["failed"])
+            return
+        heard = await audio.transcribe(self.bot.llm, data, mime)
+        if heard.error:
+            await interaction.followup.send(texts.VOICE_ERRORS[heard.error])
+            return
+        await send_new_draft(interaction, heard.text, None, None, anonymous, channel.id,
+                             heard=audio.shown(heard.text))
 
     # ---------- /participate (everyone) ----------
     @app_commands.command(name="participate", description=texts.PARTICIPATE_DESCRIPTION)

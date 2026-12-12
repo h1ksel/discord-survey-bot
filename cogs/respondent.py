@@ -12,6 +12,7 @@ from collections import defaultdict
 import discord
 from discord.ext import commands
 
+import audio
 import interview
 import texts
 from brain import TurnResult
@@ -158,10 +159,13 @@ async def handle_interview_button(interaction: discord.Interaction, action: str,
 
 
 # ---------- respondent messages ----------
-def _is_voice(message: discord.Message) -> bool:
-    if message.flags.voice:
-        return True
-    return any((a.content_type or "").startswith("audio/") for a in message.attachments)
+def _audio_attachment(message: discord.Message) -> tuple[discord.Attachment, str] | None:
+    """First audio attachment and its MIME type (Discord voice messages are .ogg attachments)."""
+    for att in message.attachments:
+        mime = audio.audio_mime(att.content_type, att.filename)
+        if mime:
+            return att, mime
+    return None
 
 
 class RespondentCog(commands.Cog):
@@ -180,11 +184,9 @@ class RespondentCog(commands.Cog):
         if session is None or session.user_id != message.author.id:
             return  # not an interview channel, or someone else wrote in it
 
-        if _is_voice(message):
-            await message.channel.send(texts.VOICE_COMING_SOON)  # step 6
-            return
+        voice = _audio_attachment(message)
         text = message.content.strip()
-        if not text:
+        if voice is None and not text:
             return
 
         async with _session_locks[session.id]:
@@ -192,9 +194,23 @@ class RespondentCog(commands.Cog):
             if session.status != "in_progress":
                 return
             async with message.channel.typing():  # "бот друкує…" while Gemini thinks
-                result = await interview.handle_text(db, self.bot.llm, session, text)
+                if voice:
+                    result = await self._handle_voice(session, *voice)
+                else:
+                    result = await interview.handle_text(db, self.bot.llm, session, text)
             progress = await interview.question_progress(db, session.survey_id)
             await send_turn(message.channel, session, result, progress)
+
+
+    async def _handle_voice(self, session: Session, att: discord.Attachment, mime: str) -> TurnResult:
+        if att.size > audio.MAX_AUDIO_BYTES:  # don't even download it
+            return TurnResult(messages=[texts.VOICE_ERRORS["too_big"]])
+        try:
+            data = await att.read()  # kept in memory only, never written to disk
+        except discord.HTTPException as exc:
+            log.warning("could not download voice of session #%d: %s", session.id, exc)
+            return TurnResult(messages=[texts.VOICE_ERRORS["failed"]])
+        return await interview.handle_voice(self.bot.db, self.bot.llm, session, data, mime)
 
 
 async def setup(bot: commands.Bot) -> None:

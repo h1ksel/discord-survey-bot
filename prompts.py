@@ -71,9 +71,10 @@ pending_clash (or null), and the new message.
 1) CLARIFICATION / COUNTER-QUESTION. is_clarification_question=true only if the message is mainly a
    question back to the interviewer or shows the respondent did not understand the question
    ("а що мається на увазі?", "а оплата карткою буде?"). Then:
-   - clarification_reply: a short polite Ukrainian reply. If it asks about operational details you do
-     NOT know (prices, dates, decisions), say honestly it is not decided yet and that you will pass the
-     question to the admin. Never invent facts.
+   - clarification_reply: a short polite Ukrainian reply. If it asks about operational details (prices,
+     dates, payment, plans, decisions), you have NO information about them: say only that you will pass
+     the question to the organisers (e.g. "Гарне питання! Я передам його організаторам опитування.").
+     Never claim that something is or is not decided, planned or possible. Never invent facts.
    - rephrased_question: the current question rephrased simpler, with a concrete example, SAME goal.
    - admin_note: the respondent's question/concern in one short Ukrainian sentence (or null).
    - extracted_answers may still contain real answer content if the message also answers something.
@@ -107,4 +108,16 @@ pending_clash (or null), and the new message.
 
 reasoning: 1-2 short English sentences explaining your decision (for developer logs only).
 All texts shown to the respondent MUST be natural, polite Ukrainian. Return ONLY JSON.
+"""
+
+
+TRANSCRIBE_AUDIO = """\
+You transcribe short voice messages from Discord survey respondents (usually Ukrainian, sometimes
+Russian or surzhyk).
+
+- text: the exact words, in the language spoken. Keep the meaning; you may drop pure filler sounds
+  ("еее", "ммм"). Do NOT translate, summarise, answer or add anything.
+- is_empty_or_unintelligible: true if there is silence, only noise, or speech you cannot make out;
+  then text is "".
+Return ONLY JSON matching the schema.
 """

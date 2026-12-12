@@ -25,19 +25,32 @@ class SurveyMaterialModal(discord.ui.Modal, title=texts.MATERIAL_MODAL_TITLE):
             return
         # Visible "bot is thinking…" while Gemini works; the draft replaces it.
         await interaction.response.defer(thinking=True)
-        bot = interaction.client
-        outcome = await drafts.create_draft(
-            bot.db, bot.llm,
-            material=self.material.value,
-            audience=self.audience.value.strip() or None,
-            decision_goal=self.decision_goal.value.strip() or None,
-            is_anonymous=self.is_anonymous,
-            guild_id=interaction.guild_id,
-            created_by=interaction.user.id,
-            admin_channel_id=interaction.channel_id,
-            public_channel_id=self.public_channel_id,
-        )
-        kwargs = {k: v for k, v in render_outcome(outcome).items() if v is not None}
-        message = await interaction.followup.send(wait=True, **kwargs)
-        if outcome.survey and not outcome.error:
-            await bot.db.update_survey(outcome.survey.id, draft_message_id=message.id)
+        await send_new_draft(interaction, self.material.value, self.audience.value.strip() or None,
+                             self.decision_goal.value.strip() or None, self.is_anonymous,
+                             self.public_channel_id)
+
+
+async def send_new_draft(interaction: discord.Interaction, material: str, audience: str | None,
+                         decision_goal: str | None, is_anonymous: bool, public_channel_id: int | None,
+                         heard: str | None = None) -> None:
+    """Create a draft and post it as the deferred reply. Shared by the modal and /survey with voice.
+
+    The caller must have checked admin rights and deferred the interaction.
+    """
+    bot = interaction.client
+    outcome = await drafts.create_draft(
+        bot.db, bot.llm,
+        material=material, audience=audience, decision_goal=decision_goal,
+        is_anonymous=is_anonymous,
+        guild_id=interaction.guild_id,
+        created_by=interaction.user.id,
+        admin_channel_id=interaction.channel_id,
+        public_channel_id=public_channel_id,
+    )
+    kwargs = {k: v for k, v in render_outcome(outcome).items() if v is not None}
+    if heard:  # voice material: show what we understood above the draft
+        kwargs["content"] = texts.ADMIN_VOICE_HEARD.format(text=heard) + \
+            ("\n\n" + kwargs["content"] if kwargs.get("content") else "")
+    message = await interaction.followup.send(wait=True, **kwargs)
+    if outcome.survey and not outcome.error:
+        await bot.db.update_survey(outcome.survey.id, draft_message_id=message.id)

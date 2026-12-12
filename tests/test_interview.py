@@ -85,7 +85,7 @@ async def test_admin_can_retake_completed_survey(db, active_survey):
 async def test_counter_question_saves_note_not_answer(db, active_survey):
     session, _ = await interview.begin(db, active_survey, 42, "u", 900, "thread")
     result = await interview.handle_text(db, LLM, session, "А оплата карткою буде?")
-    assert "адміністратору" in " ".join(result.messages)
+    assert "організаторам" in " ".join(result.messages)
     answers = await db.get_answers(session.id)
     assert all(a.status == "unanswered" for a in answers)
     notes = await db._fetchall("SELECT note FROM respondent_notes WHERE session_id = ?", (session.id,))
