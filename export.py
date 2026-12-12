@@ -1,6 +1,7 @@
 """CSV export of all answers. No Discord, no LLM.
 
-One row per respondent, two columns per question (answer + its status).
+One row per respondent, one column per question: «answer: status» («30 хвилин: повна відповідь»,
+«—: без відповіді»). No cell is ever empty.
 - Encoding utf-8-sig (BOM) so Excel shows Cyrillic correctly; ';' separator, which Excel with a
   Ukrainian/Russian locale expects (Numbers and Google Sheets detect it too).
 - Anonymous survey: no names, no Discord ids, just «Респондент #N».
@@ -30,10 +31,16 @@ def header(survey: Survey, questions: list[Question]) -> list[str]:
     if not survey.is_anonymous:
         cols.append(texts.CSV_DISCORD_ID)
     cols += [texts.CSV_SESSION_STATUS, texts.CSV_STARTED]
-    for q in questions:
-        cols += [texts.CSV_QUESTION.format(n=q.order_index, text=q.text),
-                 texts.CSV_QUESTION_STATUS.format(n=q.order_index)]
+    cols += [texts.CSV_QUESTION.format(n=q.order_index, text=q.text) for q in questions]
     return cols
+
+
+def answer_cell(a: Answer | None) -> str:
+    """«текст: статус»; a dash instead of a missing text, so the cell is never empty."""
+    status = a.status if a else "unanswered"
+    text = " ".join((a.answer_text or "").split()) if a else ""
+    return texts.CSV_ANSWER_CELL.format(text=text or texts.CSV_NO_TEXT,
+                                        status=texts.CSV_ANSWER_STATUSES.get(status, status))
 
 
 def rows(survey: Survey, questions: list[Question], sessions: list[Session],
@@ -46,13 +53,10 @@ def rows(survey: Survey, questions: list[Question], sessions: list[Session],
         if survey.is_anonymous:
             row = [texts.CSV_ANON_NAME.format(n=n)]  # nothing that identifies the person
         else:
-            row = [s.username or "", str(s.user_id)]
-        row += [texts.CSV_SESSION_STATUSES.get(s.status, s.status), (s.created_at or "")[:10]]
+            row = [s.username or texts.REPORT_UNKNOWN_NAME, str(s.user_id)]
+        row += [texts.CSV_SESSION_STATUSES.get(s.status, s.status), (s.created_at or "")[:10] or texts.CSV_NO_TEXT]
         mine = by_session.get(s.id, {})
-        for q in questions:
-            a = mine.get(q.id)
-            status = a.status if a else "unanswered"
-            row += [(a.answer_text or "") if a else "", texts.CSV_ANSWER_STATUSES.get(status, status)]
+        row += [answer_cell(mine.get(q.id)) for q in questions]
         out.append([safe_cell(c) for c in row])
     return out
 
