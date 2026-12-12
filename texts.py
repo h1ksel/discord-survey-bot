@@ -185,6 +185,12 @@ REPORT_YES, REPORT_NO = "так", "ні"
 REPORT_PARTICIPANTS_H = "## Учасники"
 REPORT_PARTICIPANTS = "Почали: **{started}** · Завершили: **{completed}** · Зупинилися: **{stopped}** · Ще проходять: **{in_progress}**"
 REPORT_MAIN_H = "## Головне"
+REPORT_PEOPLE_H = "## Хто проходив опитування (опитування не анонімне)"
+REPORT_PERSON = "- {name} — {status}"
+REPORT_SESSION_STATUS = {"completed": "завершено", "stopped": "зупинено", "in_progress": "проходить зараз"}
+REPORT_QUOTE_BY = "> «{text}» — *{name}*"
+REPORT_NOTE_BY = "- {note} — *{name}*"
+REPORT_UNKNOWN_NAME = "без імені"
 REPORT_QUESTION_H = "## Питання {n}. {text}"
 REPORT_QUESTION_STATS = ("Відповіли: **{answered}** (повністю {full}, частково {partial}) · "
                          "Пропустили: **{skipped}** · Без відповіді: **{unanswered}**")
