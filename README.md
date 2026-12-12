@@ -39,20 +39,14 @@ flowchart LR
     F --> H["/export<br/>.xlsx + .csv"]
 ```
 
-<table>
-  <tr>
-    <td><img src="docs/screenshots/01-survey-post.png" alt="Пост опитування"></td>
-    <td><img src="docs/screenshots/02-interview-thread.png" alt="Інтерв'ю в гілці"></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/03-voice.png" alt="Голосова відповідь"></td>
-    <td><img src="docs/screenshots/04-followup.png" alt="Уточнення"></td>
-  </tr>
-  <tr>
-    <td><img src="docs/screenshots/05-summary.png" alt="/summary"></td>
-    <td><img src="docs/screenshots/06-excel-summary.png" alt="Excel «Підсумок»"></td>
-  </tr>
-</table>
+<p align="center">
+  <img src="docs/screenshots/01-survey-post.png" alt="Пост опитування" width="32%">
+  <img src="docs/screenshots/02-interview-thread.png" alt="Інтерв'ю" width="32%">
+  <img src="docs/screenshots/03-voice.png" alt="Голосове" width="32%">
+  <img src="docs/screenshots/04-followup.png" alt="Уточнення" width="32%">
+  <img src="docs/screenshots/05-summary.png" alt="/summary" width="32%">
+  <img src="docs/screenshots/06-excel-summary.png" alt="Excel" width="32%">
+</p>
 
 ## Складні випадки
 
