@@ -8,6 +8,7 @@
   <img src="https://img.shields.io/badge/Google%20Gemini-structured%20JSON-8E75B2?logo=googlegemini&logoColor=white" alt="Gemini">
   <img src="https://img.shields.io/badge/tests-199%20passed-3BA55C" alt="tests">
   <img src="https://img.shields.io/badge/UI-українською-FFD500" alt="UI українською">
+  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT">
 </p>
 
 > **EN:** AI survey bot for Discord: Gemini drafts questions, interviews members by text or voice, and returns a verified report and Excel. UI in Ukrainian.  
