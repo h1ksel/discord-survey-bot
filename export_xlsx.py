@@ -4,6 +4,8 @@ No Discord, no LLM. The CSV (export.py) stays the plain machine-readable file; t
 Sheets:
   «Відповіді» — one row per respondent; columns П1…Пn; the cell shows the answer text and its
                 fill colour shows the status (green full, yellow partial, grey skipped, red none).
+  «Підсумок»  — opens first: per question how many answered, 1–3 AI findings, main answers with
+                counts (Python) and the numbers block (Python). If Gemini is down: numbers only + a note.
   «Питання»   — full question texts with counts per status (computed here) and the colour legend.
 Identity columns and anonymity rules are shared with the CSV (export.identity_*).
 """
@@ -19,6 +21,7 @@ from openpyxl.utils import get_column_letter
 import texts
 from export import identity_cells, identity_header, safe_cell
 from models import Answer, Question, Session, Survey
+from summary import ExportDigest
 
 _FILL = {s: PatternFill("solid", fgColor=c) for s, c in {
     "full": "D9EAD3", "partial": "FFF2CC", "clash": "FCE5CD", "skipped": "EEEEEE", "unanswered": "F4CCCC",
@@ -31,12 +34,12 @@ STATUS_ORDER = ("full", "partial", "clash", "skipped", "unanswered")
 MAX_COL_WIDTH = 45
 
 
-def _header(ws, labels: list[str]) -> None:
+def _header(ws, labels: list[str], freeze: str = "B2") -> None:
     ws.append(labels)
-    for cell in ws[1]:
+    for cell in ws[ws.max_row]:
         cell.fill, cell.font = _HEADER_FILL, _HEADER_FONT
         cell.alignment = Alignment(wrap_text=True, vertical="center")
-    ws.freeze_panes = "B2"  # names and header stay visible while scrolling
+    ws.freeze_panes = freeze  # names and header stay visible while scrolling
 
 
 def _fit_columns(ws) -> None:
@@ -45,14 +48,50 @@ def _fit_columns(ws) -> None:
         ws.column_dimensions[get_column_letter(col[0].column)].width = min(MAX_COL_WIDTH, max(10, longest + 2))
 
 
-def build_xlsx(survey: Survey, questions: list[Question], sessions: list[Session], answers: list[Answer]) -> bytes:
+def _bullets(lines: list[str]) -> str:
+    return safe_cell("\n".join(f"• {line}" for line in lines)) if lines else texts.CSV_NO_TEXT
+
+
+def _summary_sheet(wb, survey: Survey, questions: list[Question], total: int, digest: ExportDigest) -> None:
+    """«Підсумок»: per question — how many answered, AI findings, main answers with counts, numbers."""
+    ws = wb.active
+    ws.title = texts.XLSX_SHEET_SUMMARY
+    note = texts.XLSX_SUMMARY_NOTE if digest.ai_available else texts.XLSX_AI_UNAVAILABLE
+    ws.append([safe_cell(note.format(title=survey.title))])
+    ws["A1"].font = Font(bold=True) if digest.ai_available else Font(bold=True, color="CC0000")
+    labels = [texts.XLSX_COL_NUM, texts.XLSX_COL_QUESTION, texts.XLSX_COL_ANSWERED, texts.XLSX_COL_FACTS]
+    if digest.ai_available:
+        labels[3:3] = [texts.XLSX_COL_FINDINGS, texts.XLSX_COL_THEMES]
+    _header(ws, labels, freeze="C3")
+    for q in questions:
+        d = digest.questions[q.id]
+        row = [texts.XLSX_Q_SHORT.format(n=q.order_index), q.text,
+               texts.XLSX_ANSWERED.format(n=d.answered, total=total)]
+        if digest.ai_available:
+            row += [_bullets(d.findings), _bullets(d.themes)]
+        ws.append(row + [_bullets(d.facts)])
+    for row in ws.iter_rows(min_row=3):
+        for cell in row:
+            cell.alignment = _WRAP
+    widths = {"A": 6, "B": 40, "C": 11, "D": 60, "E": 40, "F": 40} if digest.ai_available else \
+        {"A": 6, "B": 50, "C": 11, "D": 60}
+    for col, width in widths.items():
+        ws.column_dimensions[col].width = width
+
+
+def build_xlsx(survey: Survey, questions: list[Question], sessions: list[Session], answers: list[Answer],
+               digest: ExportDigest | None = None) -> bytes:
     by_session: dict[int, dict[int, Answer]] = {}
     for a in answers:
         by_session.setdefault(a.session_id, {})[a.question_id] = a
 
     wb = Workbook()
-    ws = wb.active
-    ws.title = texts.XLSX_SHEET_ANSWERS
+    if digest is not None:  # the short overview opens first
+        _summary_sheet(wb, survey, questions, len(sessions), digest)
+        ws = wb.create_sheet(texts.XLSX_SHEET_ANSWERS)
+    else:
+        ws = wb.active
+        ws.title = texts.XLSX_SHEET_ANSWERS
     meta = identity_header(survey) + [texts.CSV_SESSION_STATUS, texts.CSV_STARTED]
     _header(ws, meta + [texts.XLSX_Q_SHORT.format(n=q.order_index) for q in questions])
 

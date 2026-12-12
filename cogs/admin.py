@@ -158,7 +158,7 @@ class AdminCog(commands.Cog):
         if survey is None or survey.guild_id != interaction.guild_id:
             await interaction.followup.send(texts.ERRORS["not_found"], ephemeral=True)
             return
-        files = await export.build_export(self.bot.db, survey)
+        files = await export.build_export(self.bot.db, survey, self.bot.llm)
         if files is None:
             await interaction.followup.send(texts.EXPORT_NO_DATA.format(title=survey.title), ephemeral=True)
             return

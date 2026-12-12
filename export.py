@@ -12,12 +12,16 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 from dataclasses import dataclass
 
+import summary
 import texts
 from db import Database
+from llm import LLM, LLMUnavailable
 from models import Answer, Question, Session, Survey
 
+log = logging.getLogger(__name__)
 DELIMITER = ";"
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
@@ -86,8 +90,20 @@ class ExportFiles:
     count: int    # respondents
 
 
-async def build_export(db: Database, survey: Survey) -> ExportFiles | None:
-    """Both files from one DB read, or None if nobody has started the survey yet."""
+async def _digest(llm: LLM | None, survey: Survey, questions, answers, sessions) -> summary.ExportDigest:
+    """AI digest for the workbook; if Gemini is down, the export still goes out with numbers only."""
+    summaries = None
+    if llm is not None:
+        try:
+            summaries, _ = await summary.summarize_questions(llm, survey, questions, answers)
+        except LLMUnavailable as exc:  # LLMRateLimited included
+            log.warning("export of survey #%d: AI digest unavailable: %s", survey.id, exc)
+    return summary.build_digest(questions, answers, sessions, summaries)
+
+
+async def build_export(db: Database, survey: Survey, llm: LLM | None = None) -> ExportFiles | None:
+    """Both files from one DB read, or None if nobody has started the survey yet.
+    With llm, the workbook gets a «Підсумок» sheet (one Gemini call per question with text answers)."""
     from export_xlsx import build_xlsx  # local import: export_xlsx imports safe_cell from here
 
     sessions = await db.list_sessions(survey.id)
@@ -96,4 +112,6 @@ async def build_export(db: Database, survey: Survey) -> ExportFiles | None:
     questions = await db.get_questions(survey.id)
     answers = await db.get_survey_answers(survey.id)
     return ExportFiles(csv=to_csv_bytes(header(survey, questions), rows(survey, questions, sessions, answers)),
-                       xlsx=build_xlsx(survey, questions, sessions, answers), count=len(sessions))
+                       xlsx=build_xlsx(survey, questions, sessions, answers,
+                                       await _digest(llm, survey, questions, answers, sessions)),
+                       count=len(sessions))

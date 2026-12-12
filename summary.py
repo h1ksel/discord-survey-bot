@@ -180,6 +180,26 @@ def _person_label(s: Session) -> str:
 
 
 # ---------- orchestration ----------
+async def summarize_questions(llm: LLM, survey: Survey, questions: list[Question],
+                              answers: list[Answer]) -> tuple[dict[int, QuestionSummary], set[int]]:
+    """Map step, shared by /summary and /export: one Gemini call per question that has text answers.
+    Returns verified summaries and the ids of questions that were attempted.
+    LLMUnavailable / LLMRateLimited propagate to the caller."""
+    summaries: dict[int, QuestionSummary] = {}
+    attempted: set[int] = set()
+    for q in questions:
+        payload = question_payload(survey, q, answers)
+        if payload is None:
+            continue
+        attempted.add(q.id)
+        result = await llm.summarize_question(payload)
+        if result is None:
+            log.error("summary: map step failed for Q%d", q.order_index)
+            continue
+        summaries[q.id] = verify(result, {a["answer_id"]: a["text"] for a in payload["answers"]})
+    return summaries, attempted
+
+
 @dataclass
 class Report:
     markdown: str  # full report, sent as a .md file
@@ -195,19 +215,7 @@ async def build_report(db: Database, llm: LLM, survey: Survey) -> Report | None:
     if not any(qs.answered or qs.skipped for qs in stats.questions.values()):
         return None
 
-    summaries: dict[int, QuestionSummary] = {}
-    attempted: set[int] = set()  # questions that had text answers to summarise
-    for q in questions:  # map
-        payload = question_payload(survey, q, answers)
-        if payload is None:
-            continue
-        attempted.add(q.id)
-        result = await llm.summarize_question(payload)
-        if result is None:
-            log.error("summary: map step failed for Q%d", q.order_index)
-            continue
-        summaries[q.id] = verify(result, {a["answer_id"]: a["text"] for a in payload["answers"]})
-
+    summaries, attempted = await summarize_questions(llm, survey, questions, answers)  # map
     facts = {q.id: question_facts(q, answers) for q in questions}
     overall = await llm.summarize_overall(overall_payload(survey, stats, questions, summaries, facts)) \
         if summaries else None  # reduce
@@ -308,3 +316,39 @@ def render_short(survey: Survey, stats: SurveyStats, overall: OverallSummary | N
     if len(executive) > MAX_SHORT_EXECUTIVE:
         executive = executive[:MAX_SHORT_EXECUTIVE].rsplit(" ", 1)[0] + "…"
     return texts.SUMMARY_SHORT.format(title=survey.title, participants=_participants(stats), executive=executive)
+
+
+# ---------- short digest for the /export workbook ----------
+MAX_DIGEST_FINDINGS = 3
+MAX_DIGEST_THEMES = 4
+
+
+@dataclass
+class QuestionDigest:
+    answered: int
+    findings: list[str]  # AI, at most 3 (empty if the AI was unavailable)
+    themes: list[str]    # «тема — N відп.», N counted by Python from verified answer ids
+    facts: list[str]     # «Цифри» computed by Python
+
+
+@dataclass
+class ExportDigest:
+    ai_available: bool
+    questions: dict[int, QuestionDigest]
+
+
+def build_digest(questions: list[Question], answers: list[Answer], sessions: list[Session],
+                 summaries: dict[int, QuestionSummary] | None) -> ExportDigest:
+    """summaries=None means the AI was unavailable: the digest then holds only Python numbers."""
+    stats = compute_stats(sessions, questions, answers)
+    out = {}
+    for q in questions:
+        s = (summaries or {}).get(q.id)
+        themes = sorted(s.themes, key=lambda t: -len(t.supporting_answer_ids)) if s else []
+        out[q.id] = QuestionDigest(
+            answered=stats.questions[q.id].answered,
+            findings=s.key_findings[:MAX_DIGEST_FINDINGS] if s else [],
+            themes=[texts.REPORT_THEME.format(theme=t.theme, n=len(t.supporting_answer_ids)).removeprefix("- ")
+                    for t in themes[:MAX_DIGEST_THEMES]],
+            facts=[line.removeprefix("- ") for line in render_facts(question_facts(q, answers))])
+    return ExportDigest(ai_available=summaries is not None, questions=out)
