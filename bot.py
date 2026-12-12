@@ -7,6 +7,7 @@ import discord
 from discord.ext import commands
 
 from config import Config
+from db import Database
 from permissions import should_ignore_author
 
 log = logging.getLogger(__name__)
@@ -27,9 +28,13 @@ class SurveyBot(commands.Bot):
         # No text prefix commands: we only use slash commands.
         super().__init__(command_prefix=commands.when_mentioned, intents=build_intents())
         self.config = config
+        self.db: Database | None = None  # opened in setup_hook
 
     async def setup_hook(self) -> None:
-        """Runs once before connecting: load cogs and register slash commands."""
+        """Runs once before connecting: open DB, load cogs, register slash commands."""
+        self.db = await Database.open(self.config.db_path)
+        log.info("Database ready: %s", self.config.db_path)
+
         for cog in COGS:
             await self.load_extension(cog)
 
@@ -42,6 +47,12 @@ class SurveyBot(commands.Bot):
         else:
             synced = await self.tree.sync()
             log.info("Synced %d global commands (may take a while to appear)", len(synced))
+
+    async def close(self) -> None:
+        """Called on shutdown (Ctrl+C): close the DB cleanly, then disconnect."""
+        if self.db is not None:
+            await self.db.close()
+        await super().close()
 
     async def on_ready(self) -> None:
         log.info("Logged in as %s (id=%s)", self.user, self.user.id if self.user else "?")
