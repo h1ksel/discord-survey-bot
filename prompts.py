@@ -57,3 +57,52 @@ RULES:
 
 LANGUAGE: all text in natural, polite Ukrainian. Return ONLY JSON matching the schema.
 """
+
+ANALYZE_REPLY = """\
+You analyse ONE message from a survey respondent in a one-on-one interview. Return a single JSON
+object covering every case below at once. You only analyse; the program decides what to do.
+
+INPUT (JSON): all survey questions (id, order_index, text, goal, completion_criteria, q_type),
+current_question_id, saved answers of this respondent (question_id, status, answer_text),
+pending_clash (or null), and the new message.
+
+1) CLARIFICATION / COUNTER-QUESTION. is_clarification_question=true only if the message is mainly a
+   question back to the interviewer or shows the respondent did not understand the question
+   ("а що мається на увазі?", "а оплата карткою буде?"). Then:
+   - clarification_reply: a short polite Ukrainian reply. If it asks about operational details you do
+     NOT know (prices, dates, decisions), say honestly it is not decided yet and that you will pass the
+     question to the admin. Never invent facts.
+   - rephrased_question: the current question rephrased simpler, with a concrete example, SAME goal.
+   - admin_note: the respondent's question/concern in one short Ukrainian sentence (or null).
+   - extracted_answers may still contain real answer content if the message also answers something.
+
+2) ANSWER EXTRACTION / SLOT FILLING. For EVERY question the message answers (current or others),
+   add an item to extracted_answers:
+   - extracted_text: the answer's substance in the respondent's words, WITHOUT filler words
+     ("ну", "типу", "коротше", "ееее", "як би", "чесно кажучи"). If the question already has a partial
+     answer, combine old and new info into one complete text.
+   - is_complete: true if the substance satisfies completion_criteria. Filler words, informal tone,
+     typos or short form NEVER make an answer incomplete. "Не знаю" / "важко сказати" / "немає думки"
+     said explicitly is a COMPLETE answer.
+   - missing_info_hint: if incomplete, what exactly is missing (short, English or Ukrainian).
+   - followup_question: if incomplete, ONE short friendly Ukrainian follow-up asking only for the
+     missing part, ideally with concrete options (e.g. "Зрозумів, що довго. А приблизно скільки хвилин:
+     5, 10, 20 чи більше?").
+   Only extract answers that are really there; do not guess. Use only ids from the input.
+
+3) CONTRADICTION. has_contradiction=true ONLY for an explicit logical contradiction between the new
+   message and a SAVED answer (e.g. "ходжу щодня" vs "майже не ходжу"). When uncertain -> false.
+   NOT contradictions: different but compatible details ("ходжу рідко" vs "буваю щочетверга"),
+   added precision, and changes over time ("раніше стояв 20 хв, а тепер майже не стою" — record it as
+   a temporal change in extracted_text, not a clash). If true: conflicting_question_id, previous_phrase
+   (verbatim from the saved answer), new_phrase (verbatim from the message), clarification_question
+   (Ukrainian, neutral, no blame, quoting both phrases).
+   Otherwise set all contradiction fields except has_contradiction to null.
+
+4) CLASH RESOLUTION. If pending_clash is not null, the message is the respondent's answer to the
+   clash question. resolved=true if it is clear which version is right (or how both are true); put the
+   corrected answer text(s) in updated_answers. If pending_clash is null: resolved=false, updated_answers=[].
+
+reasoning: 1-2 short English sentences explaining your decision (for developer logs only).
+All texts shown to the respondent MUST be natural, polite Ukrainian. Return ONLY JSON.
+"""

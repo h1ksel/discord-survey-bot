@@ -11,6 +11,7 @@ import brain
 import texts
 from brain import TurnResult
 from db import Database
+from llm import LLM
 from models import Question, Session, Survey
 
 log = logging.getLogger(__name__)
@@ -86,7 +87,7 @@ async def resume(db: Database, session: Session) -> TurnResult:
     return result
 
 
-async def handle_text(db: Database, session: Session, text: str, via: str = "text") -> TurnResult:
+async def handle_text(db: Database, llm: LLM, session: Session, text: str, via: str = "text") -> TurnResult:
     """One respondent message -> brain -> saved state."""
     survey = await db.get_survey(session.survey_id)
     await db.log_message(session.id, "user", via, text)
@@ -96,7 +97,7 @@ async def handle_text(db: Database, session: Session, text: str, via: str = "tex
         return result
     questions = await db.get_questions(session.survey_id)
     answers = await db.get_answers(session.id)
-    result = await brain.process_user_turn(survey, questions, session, answers, text)
+    result = await brain.process_user_turn(survey, questions, session, answers, text, llm)
     await _apply(db, session, result)
     return result
 

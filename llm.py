@@ -1,7 +1,7 @@
 """Gemini wrapper with JSON resilience and decision logging.
 
-Public surface (step 2): generate_survey, edit_survey_draft.
-analyze_reply / transcribe_audio / summarize_survey are added in steps 5-7.
+Public surface: generate_survey, edit_survey_draft, analyze_reply.
+transcribe_audio / summarize_survey are added in steps 6-7.
 No Discord imports here.
 """
 from __future__ import annotations
@@ -16,8 +16,8 @@ from pydantic import BaseModel, ValidationError
 
 import prompts
 from config import Config
-from models import NewQuestion, Question
-from schemas import DraftEdit, SurveyDraft
+from models import Answer, NewQuestion, Question
+from schemas import DraftEdit, ReplyAnalysis, SurveyDraft
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +81,21 @@ def merge_edit(current: list[Question] | list[NewQuestion], edit: DraftEdit) -> 
     return EditResult(merged, edit.change_summary)
 
 
+def build_analysis_input(questions: list[Question], current_question_id: int, answers: list[Answer],
+                         user_message: str, pending_clash: dict | None) -> str:
+    """Everything Gemini needs for ONE analysis call, as compact JSON."""
+    payload = {
+        "questions": [{"id": q.id, "order_index": q.order_index, "text": q.text, "goal": q.goal,
+                       "completion_criteria": q.completion_criteria, "q_type": q.q_type} for q in questions],
+        "current_question_id": current_question_id,
+        "saved_answers": [{"question_id": a.question_id, "status": a.status, "answer_text": a.answer_text}
+                          for a in answers if a.status != "unanswered"],
+        "pending_clash": pending_clash,
+        "message": user_message,
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
 # ---------- interface shared by Gemini and Mock ----------
 class LLM(Protocol):
     async def generate_survey(self, material: str, audience: str | None,
@@ -88,6 +103,10 @@ class LLM(Protocol):
 
     async def edit_survey_draft(self, current_questions: list[Question] | list[NewQuestion],
                                 admin_instruction: str) -> EditResult | None: ...
+
+    async def analyze_reply(self, questions: list[Question], current_question_id: int,
+                            answers: list[Answer], user_message: str,
+                            pending_clash: dict | None) -> ReplyAnalysis | None: ...
 
 
 # ---------- real Gemini ----------
@@ -160,6 +179,17 @@ class GeminiLLM:
         edit = await self._structured("edit_survey_draft", DraftEdit, prompts.EDIT_SURVEY_DRAFT,
                                       content, temperature=0.2)
         return merge_edit(current_questions, edit) if edit else None
+
+    async def analyze_reply(self, questions: list[Question], current_question_id: int,
+                            answers: list[Answer], user_message: str,
+                            pending_clash: dict | None) -> ReplyAnalysis | None:
+        """The ONE call per respondent message: covers all 4 tricky cases at once."""
+        content = build_analysis_input(questions, current_question_id, answers, user_message, pending_clash)
+        analysis = await self._structured("analyze_reply", ReplyAnalysis, prompts.ANALYZE_REPLY, content,
+                                          temperature=0.1)
+        if analysis:
+            log.info("analyze_reply: %s", analysis.reasoning)
+        return analysis
 
 
 def create_llm(config: Config) -> LLM:
