@@ -74,7 +74,7 @@ class DraftEdit(BaseModel):
         return self
 
 
-# ---------- analyze_reply (step 5) ----------
+# ---------- analyze_reply ----------
 class ExtractedAnswer(BaseModel):
     question_id: int
     extracted_text: str
@@ -112,13 +112,13 @@ class ReplyAnalysis(BaseModel):
     clash_resolution: ClashResolution
 
 
-# ---------- transcribe_audio (step 6) ----------
+# ---------- transcribe_audio ----------
 class Transcript(BaseModel):
     text: str
     is_empty_or_unintelligible: bool
 
 
-# ---------- summarize_survey (step 7) ----------
+# ---------- summarize_survey ----------
 class Theme(BaseModel):
     theme: str
     supporting_answer_ids: list[int]  # Python counts len(); the model never outputs numbers
