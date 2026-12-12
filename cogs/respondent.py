@@ -16,7 +16,7 @@ import interview
 import texts
 from brain import TurnResult
 from models import Session, Survey
-from permissions import should_ignore_author
+from permissions import is_admin, should_ignore_author
 from views.interview_view import build_question_view
 
 log = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ async def start_interview_from_button(interaction: discord.Interaction, survey_i
     await interaction.response.defer(ephemeral=True, thinking=True)
 
     async with _user_locks[user.id]:  # double clicks must not create two sessions
-        entry = await interview.check_entry(db, survey_id, user.id)
+        entry = await interview.check_entry(db, survey_id, user.id, is_admin=is_admin(user, bot.config))
         if entry.kind in ("not_active", "closed", "completed"):
             msg = {"not_active": texts.TAKE_NOT_ACTIVE, "closed": texts.TAKE_CLOSED,
                    "completed": texts.TAKE_ALREADY_DONE}[entry.kind]

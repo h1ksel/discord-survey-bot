@@ -27,7 +27,9 @@ class Entry:
     busy_with: Survey | None = None
 
 
-async def check_entry(db: Database, survey_id: int, user_id: int) -> Entry:
+async def check_entry(db: Database, survey_id: int, user_id: int, is_admin: bool = False) -> Entry:
+    """Admins may retake a finished survey any number of times (handy for testing):
+    their completed session is deleted and a fresh one starts."""
     survey = await db.get_survey(survey_id)
     if survey is None or survey.status == "draft":
         return Entry("not_active", survey)
@@ -35,7 +37,11 @@ async def check_entry(db: Database, survey_id: int, user_id: int) -> Entry:
         return Entry("closed", survey)
     session = await db.get_session(survey_id, user_id)
     if session and session.status == "completed":
-        return Entry("completed", survey, session)
+        if not is_admin:
+            return Entry("completed", survey, session)
+        await db.delete_session(session.id)
+        log.info("admin %s retakes survey #%d (old session #%d deleted)", user_id, survey_id, session.id)
+        session = None
     other = await db.get_user_active_dm_session(user_id)
     if other and other.survey_id != survey_id:
         return Entry("busy", survey, session, busy_with=await db.get_survey(other.survey_id))

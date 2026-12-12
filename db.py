@@ -311,6 +311,11 @@ class Database:
             "ORDER BY updated_at DESC LIMIT 1", (user_id,))
         return Session.from_row(row) if row else None
 
+    async def delete_session(self, session_id: int) -> None:
+        """Remove a session with its answers/log/notes (ON DELETE CASCADE)."""
+        await self.conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        await self.conn.commit()
+
     async def list_sessions(self, survey_id: int) -> list[Session]:
         rows = await self._fetchall("SELECT * FROM sessions WHERE survey_id = ? ORDER BY id", (survey_id,))
         return [Session.from_row(r) for r in rows]
