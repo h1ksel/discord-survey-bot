@@ -114,11 +114,13 @@ async def _open_dm(user, survey: Survey, total: int):
         channel = await user.create_dm()
         await channel.send(interview.onboarding_text(survey, total, in_thread=False))
         return channel
-    except discord.Forbidden:
+    except discord.HTTPException:  # Forbidden (DMs closed) or any other API error
         return None
 
 
 async def _create_private_thread(bot, survey: Survey, user, total: int):
+    """Returns the new private thread, or None (and no leftover thread) on failure."""
+    thread = None
     try:
         parent = bot.get_channel(survey.public_channel_id) or await bot.fetch_channel(survey.public_channel_id)
         thread = await parent.create_thread(name=texts.THREAD_NAME.format(title=survey.title)[:100],
@@ -128,6 +130,11 @@ async def _create_private_thread(bot, survey: Survey, user, total: int):
         return thread
     except discord.HTTPException as exc:  # e.g. missing "Create Private Threads" permission
         log.warning("private thread for survey #%d failed: %s", survey.id, exc)
+        if thread is not None:  # don't leave an empty orphan thread behind
+            try:
+                await thread.delete()
+            except discord.HTTPException:
+                pass
         return None
 
 
