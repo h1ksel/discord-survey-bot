@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import io
+from dataclasses import dataclass
 
 import texts
 from db import Database
@@ -69,11 +70,21 @@ def to_csv_bytes(header_row: list[str], data: list[list[str]]) -> bytes:
     return buf.getvalue().encode("utf-8-sig")
 
 
-async def build_csv(db: Database, survey: Survey) -> tuple[bytes, int] | None:
-    """(file bytes, respondent count), or None if nobody has started the survey yet."""
+@dataclass
+class ExportFiles:
+    csv: bytes    # plain, machine-readable (as the task requires)
+    xlsx: bytes   # formatted for people
+    count: int    # respondents
+
+
+async def build_export(db: Database, survey: Survey) -> ExportFiles | None:
+    """Both files from one DB read, or None if nobody has started the survey yet."""
+    from export_xlsx import build_xlsx  # local import: export_xlsx imports safe_cell from here
+
     sessions = await db.list_sessions(survey.id)
     if not sessions:
         return None
     questions = await db.get_questions(survey.id)
     answers = await db.get_survey_answers(survey.id)
-    return to_csv_bytes(header(survey, questions), rows(survey, questions, sessions, answers)), len(sessions)
+    return ExportFiles(csv=to_csv_bytes(header(survey, questions), rows(survey, questions, sessions, answers)),
+                       xlsx=build_xlsx(survey, questions, sessions, answers), count=len(sessions))

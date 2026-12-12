@@ -1,6 +1,8 @@
-"""CSV export: utf-8-sig, Ukrainian headers, anonymity, formula safety."""
+"""CSV + XLSX export: utf-8-sig, Ukrainian headers, anonymity, formula safety."""
 import csv
 import io
+
+from openpyxl import load_workbook
 
 import export
 import interview
@@ -26,8 +28,9 @@ def _parse(data: bytes) -> list[list[str]]:
 
 async def test_anonymous_export_has_no_names_or_ids(db, active_survey):
     await _fill(db, active_survey)
-    data, count = await export.build_csv(db, active_survey)
-    assert count == 2
+    files = await export.build_export(db, active_survey)
+    data = files.csv
+    assert files.count == 2
     text = data.decode("utf-8-sig")
     for secret in ("Петро", "Олена", "501", "502", texts.CSV_DISCORD_ID):
         assert secret not in text
@@ -47,18 +50,64 @@ async def test_non_anonymous_export_has_names_and_ids(db, active_survey):
     await db.update_survey(active_survey.id, is_anonymous=0)
     survey = await db.get_survey(active_survey.id)
     await _fill(db, survey)
-    rows = _parse((await export.build_csv(db, survey))[0])
+    rows = _parse((await export.build_export(db, survey)).csv)
     assert rows[0][:2] == [texts.CSV_RESPONDENT, texts.CSV_DISCORD_ID]
     assert rows[1][:2] == ["Петро Секретний", "501"] and rows[2][:2] == ["Олена", "502"]
 
 
 async def test_formulas_are_neutralised(db, active_survey):
     await _fill(db, active_survey)
-    rows = _parse((await export.build_csv(db, active_survey))[0])
+    rows = _parse((await export.build_export(db, active_survey)).csv)
     cells = [c for r in rows for c in r]
     assert not any(c.startswith("=") for c in cells)
     assert any(c.lower().startswith("'=hyperlink") for c in cells)
 
 
 async def test_empty_survey_gives_none(db, active_survey):
-    assert await export.build_csv(db, active_survey) is None
+    assert await export.build_export(db, active_survey) is None
+
+
+def _book(data: bytes):
+    return load_workbook(io.BytesIO(data))
+
+
+def _all_values(wb) -> list[str]:
+    return [str(c.value) for ws in wb for row in ws.iter_rows() for c in row if c.value is not None]
+
+
+async def test_xlsx_layout_and_status_colours(db, active_survey):
+    await _fill(db, active_survey)
+    wb = _book((await export.build_export(db, active_survey)).xlsx)
+    assert wb.sheetnames == [texts.XLSX_SHEET_ANSWERS, texts.XLSX_SHEET_QUESTIONS]
+    ws = wb[texts.XLSX_SHEET_ANSWERS]
+    assert [c.value for c in ws[1]][3:] == ["П1", "П2", "П3"]
+    assert ws.freeze_panes == "B2"
+    assert ws["D2"].value == "ходжу щодня" and ws["D2"].fill.fgColor.rgb.endswith("D9EAD3")
+    assert ws["D3"].value == texts.CSV_ANSWER_STATUSES["skipped"] and ws["D3"].font.italic
+    assert ws["E3"].fill.fgColor.rgb.endswith("F4CCCC")
+
+
+async def test_xlsx_questions_sheet_counts(db, active_survey):
+    await _fill(db, active_survey)
+    qs = _book((await export.build_export(db, active_survey)).xlsx)[texts.XLSX_SHEET_QUESTIONS]
+    first = [c.value for c in qs[2]]
+    assert first[:2] == ["П1", "Як часто ви ходите в їдальню?"]
+    assert first[2] == 1 and first[5] == 1          # full=1, skipped=1
+    assert sum(first[2:]) == 2                       # every respondent counted once
+
+
+async def test_xlsx_anonymous_has_no_names_or_ids(db, active_survey):
+    await _fill(db, active_survey)
+    values = _all_values(_book((await export.build_export(db, active_survey)).xlsx))
+    for secret in ("Петро", "Олена", "501", "502", texts.CSV_DISCORD_ID):
+        assert not any(secret in v for v in values)
+    assert not any(v.startswith("=") for v in values)
+    assert any(v.lower().startswith("'=hyperlink") for v in values)
+
+
+async def test_xlsx_non_anonymous_has_names(db, active_survey):
+    await db.update_survey(active_survey.id, is_anonymous=0)
+    survey = await db.get_survey(active_survey.id)
+    await _fill(db, survey)
+    ws = _book((await export.build_export(db, survey)).xlsx)[texts.XLSX_SHEET_ANSWERS]
+    assert [ws["A2"].value, ws["B2"].value] == ["Петро Секретний", "501"]
