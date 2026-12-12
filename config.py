@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -84,7 +85,21 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         gemini_api_key=(env.get("GEMINI_API_KEY") or "").strip() or None,
         gemini_model=(env.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip(),
         mock_llm=(env.get("MOCK_LLM") or "1").strip() == "1",
-        db_path=(env.get("DB_PATH") or "survey.db").strip(),
+        db_path=resolve_db_path((env.get("DB_PATH") or "survey.db").strip()),
         log_level=log_level,
         interview_mode=interview_mode,
     )
+
+
+PROJECT_DIR = Path(__file__).resolve().parent
+
+
+def resolve_db_path(raw: str) -> str:
+    """Relative paths are relative to the project folder, NOT to where the bot was started.
+
+    Otherwise `python3 ~/…/main.py` from another folder silently opens a second, empty database.
+    """
+    if raw == ":memory:" or Path(raw).is_absolute():
+        return raw
+    return str(PROJECT_DIR / raw)
+
