@@ -10,7 +10,7 @@
 survey-bot/
 ├── README.md                 # укр./двуязычный: команды, интенты, запуск, как «мозг» решает 4 кейса
 ├── requirements.txt          # discord.py>=2.4, google-genai, pydantic>=2, aiosqlite, python-dotenv, pytest, pytest-asyncio
-├── .env.example              # DISCORD_TOKEN=, GEMINI_API_KEY=, GEMINI_MODEL=gemini-2.5-flash, ADMIN_ROLE_ID=, ADMIN_USER_IDS=, MOCK_LLM=0, DB_PATH=survey.db, LOG_LEVEL=INFO
+├── .env.example              # DISCORD_TOKEN=, GEMINI_API_KEY=, GEMINI_MODEL=gemini-3.5-flash-lite, ADMIN_ROLE_ID=, ADMIN_USER_IDS=, MOCK_LLM=0, DB_PATH=survey.db, LOG_LEVEL=INFO
 ├── .gitignore                # .env, *.db, *.db-wal, *.db-shm, __pycache__/, tmp_audio/, .pytest_cache/
 ├── main.py                   # точка входа: load config -> init db -> run bot
 │
