@@ -360,6 +360,21 @@ class Database:
             (session_id, role, via, content))
         await self.conn.commit()
 
+    async def get_survey_answers(self, survey_id: int) -> list[Answer]:
+        """All answers of all sessions of one survey (for reports and export)."""
+        rows = await self._fetchall(
+            """SELECT a.* FROM answers a JOIN sessions s ON s.id = a.session_id
+               JOIN questions q ON q.id = a.question_id
+               WHERE s.survey_id = ? ORDER BY a.session_id, q.order_index""", (survey_id,))
+        return [Answer.from_row(r) for r in rows]
+
+    async def get_notes(self, survey_id: int) -> list[tuple[int, int | None, str]]:
+        """(session_id, question_id, note) left by respondents: questions to the organisers."""
+        rows = await self._fetchall(
+            """SELECT n.session_id, n.question_id, n.note FROM respondent_notes n
+               JOIN sessions s ON s.id = n.session_id WHERE s.survey_id = ? ORDER BY n.id""", (survey_id,))
+        return [(r["session_id"], r["question_id"], r["note"]) for r in rows]
+
     async def add_note(self, session_id: int, question_id: int | None, note: str) -> None:
         await self.conn.execute(
             "INSERT INTO respondent_notes (session_id, question_id, note) VALUES (?, ?, ?)",

@@ -1,7 +1,7 @@
 """Gemini wrapper with JSON resilience and decision logging.
 
-Public surface: generate_survey, edit_survey_draft, analyze_reply, transcribe_audio.
-summarize_survey is added in step 7.
+Public surface: generate_survey, edit_survey_draft, analyze_reply, transcribe_audio,
+summarize_question, summarize_overall.
 No Discord imports here.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ from pydantic import BaseModel, ValidationError
 import prompts
 from config import Config
 from models import Answer, NewQuestion, Question
-from schemas import DraftEdit, ReplyAnalysis, SurveyDraft, Transcript
+from schemas import DraftEdit, OverallSummary, QuestionSummary, ReplyAnalysis, SurveyDraft, Transcript
 
 log = logging.getLogger(__name__)
 
@@ -109,6 +109,10 @@ class LLM(Protocol):
                             pending_clash: dict | None) -> ReplyAnalysis | None: ...
 
     async def transcribe_audio(self, data: bytes, mime_type: str) -> Transcript | None: ...
+
+    async def summarize_question(self, payload: dict) -> QuestionSummary | None: ...
+
+    async def summarize_overall(self, payload: dict) -> OverallSummary | None: ...
 
 
 # ---------- real Gemini ----------
@@ -204,6 +208,16 @@ class GeminiLLM:
         contents = [types.Part.from_bytes(data=data, mime_type=mime_type), "Transcribe this voice message."]
         return await self._structured("transcribe_audio", Transcript, prompts.TRANSCRIBE_AUDIO, contents,
                                       temperature=0.0)
+
+    async def summarize_question(self, payload: dict) -> QuestionSummary | None:
+        """Map step. payload is built by summary.py and never contains user ids or names."""
+        return await self._structured("summarize_question", QuestionSummary, prompts.SUMMARIZE_QUESTION,
+                                      json.dumps(payload, ensure_ascii=False), temperature=0.2)
+
+    async def summarize_overall(self, payload: dict) -> OverallSummary | None:
+        """Reduce step: works on per-question summaries + Python statistics."""
+        return await self._structured("summarize_overall", OverallSummary, prompts.SUMMARIZE_OVERALL,
+                                      json.dumps(payload, ensure_ascii=False), temperature=0.3)
 
 
 def create_llm(config: Config) -> LLM:

@@ -1,0 +1,212 @@
+"""Survey report: statistics in Python + insights from Gemini (map-reduce). No Discord imports.
+
+Map:    one Gemini call per question, on that question's answers only.
+Reduce: one Gemini call on the per-question summaries + Python statistics.
+Rules:  every number is counted here; themes are counted as len(answer ids);
+        quotes are kept only if they are verbatim substrings of the quoted answer;
+        the LLM sees answer ids and texts only, never user ids or names.
+"""
+from __future__ import annotations
+
+import logging
+from collections import Counter
+from dataclasses import dataclass, field
+
+import texts
+from db import Database
+from llm import LLM
+from models import Answer, Question, Session, Survey
+from schemas import OverallSummary, QuestionSummary
+
+log = logging.getLogger(__name__)
+
+MAX_ANSWERS_PER_QUESTION = 300  # keeps one map call well inside the model's context
+MAX_ANSWER_CHARS = 1000
+MAX_SHORT_EXECUTIVE = 1200      # executive summary part of the Discord message (limit 2000)
+TEXT_STATUSES = ("full", "partial", "clash")
+
+
+# ---------- statistics (pure Python) ----------
+@dataclass
+class QuestionStats:
+    full: int = 0
+    partial: int = 0
+    skipped: int = 0
+    unanswered: int = 0
+
+    @property
+    def answered(self) -> int:
+        return self.full + self.partial
+
+
+@dataclass
+class SurveyStats:
+    started: int = 0
+    completed: int = 0
+    stopped: int = 0
+    in_progress: int = 0
+    questions: dict[int, QuestionStats] = field(default_factory=dict)
+
+
+def compute_stats(sessions: list[Session], questions: list[Question], answers: list[Answer]) -> SurveyStats:
+    by_status = Counter(s.status for s in sessions)
+    stats = SurveyStats(started=len(sessions), completed=by_status["completed"],
+                        stopped=by_status["stopped"], in_progress=by_status["in_progress"],
+                        questions={q.id: QuestionStats() for q in questions})
+    for a in answers:
+        qs = stats.questions.get(a.question_id)
+        if qs is None:
+            continue
+        if a.status in ("full", "clash"):  # clash = answered, but contradicted later
+            qs.full += 1
+        elif a.status == "partial":
+            qs.partial += 1
+        elif a.status == "skipped":
+            qs.skipped += 1
+        else:
+            qs.unanswered += 1
+    return stats
+
+
+# ---------- LLM payloads (anonymous by construction) ----------
+def text_answers(question: Question, answers: list[Answer]) -> list[Answer]:
+    return [a for a in answers if a.question_id == question.id and a.status in TEXT_STATUSES
+            and a.answer_text and a.answer_text.strip()]
+
+
+def question_payload(survey: Survey, question: Question, answers: list[Answer]) -> dict | None:
+    """Only answer ids and texts go to the model: no session, user id or username."""
+    items = text_answers(question, answers)[:MAX_ANSWERS_PER_QUESTION]
+    if not items:
+        return None
+    return {
+        "survey_title": survey.title,
+        "question": {"id": question.id, "text": question.text, "goal": question.goal},
+        "answers": [{"answer_id": a.id, "text": a.answer_text[:MAX_ANSWER_CHARS]} for a in items],
+    }
+
+
+def overall_payload(survey: Survey, stats: SurveyStats, questions: list[Question],
+                    summaries: dict[int, QuestionSummary]) -> dict:
+    return {
+        "survey_title": survey.title,
+        "decision_goal": survey.decision_goal or "",
+        "statistics": {"started": stats.started, "completed": stats.completed, "stopped": stats.stopped},
+        "questions": [{
+            "text": q.text,
+            "answered": stats.questions[q.id].answered,
+            "skipped": stats.questions[q.id].skipped,
+            "key_findings": s.key_findings,
+            "themes": [{"theme": t.theme, "answers": len(t.supporting_answer_ids)} for t in s.themes],
+            "disagreements": s.disagreements,
+            "open_issues": s.open_issues,
+        } for q in questions if (s := summaries.get(q.id))],
+    }
+
+
+# ---------- verification of model output ----------
+def _norm(text: str) -> str:
+    return " ".join(text.split())
+
+
+def verify(summary: QuestionSummary, answer_texts: dict[int, str]) -> QuestionSummary:
+    """Drop invented answer ids and quotes that are not verbatim substrings of their answer."""
+    for theme in summary.themes:
+        theme.supporting_answer_ids = sorted({i for i in theme.supporting_answer_ids if i in answer_texts})
+    summary.themes = [t for t in summary.themes if t.supporting_answer_ids]
+    kept = []
+    for quote in summary.quotes:
+        source = answer_texts.get(quote.answer_id)
+        if source and _norm(quote.text) and _norm(quote.text) in _norm(source):
+            kept.append(quote)
+        else:
+            log.warning("summary: dropped unverified quote %r (answer %s)", quote.text, quote.answer_id)
+    summary.quotes = kept
+    return summary
+
+
+# ---------- orchestration ----------
+@dataclass
+class Report:
+    markdown: str  # full report, sent as a .md file
+    short: str     # fits into one Discord message
+
+
+async def build_report(db: Database, llm: LLM, survey: Survey) -> Report | None:
+    """None if nobody answered yet. LLMRateLimited propagates to the caller."""
+    questions = await db.get_questions(survey.id)
+    sessions = await db.list_sessions(survey.id)
+    answers = await db.get_survey_answers(survey.id)
+    stats = compute_stats(sessions, questions, answers)
+    if not any(qs.answered or qs.skipped for qs in stats.questions.values()):
+        return None
+
+    summaries: dict[int, QuestionSummary] = {}
+    attempted: set[int] = set()  # questions that had text answers to summarise
+    for q in questions:  # map
+        payload = question_payload(survey, q, answers)
+        if payload is None:
+            continue
+        attempted.add(q.id)
+        result = await llm.summarize_question(payload)
+        if result is None:
+            log.error("summary: map step failed for Q%d", q.order_index)
+            continue
+        summaries[q.id] = verify(result, {a["answer_id"]: a["text"] for a in payload["answers"]})
+
+    overall = await llm.summarize_overall(overall_payload(survey, stats, questions, summaries)) \
+        if summaries else None  # reduce
+    notes = [note for _, _, note in await db.get_notes(survey.id)]
+    log.info("summary for survey #%d: %d sessions, %d/%d questions summarised",
+             survey.id, stats.started, len(summaries), len(questions))
+    return Report(markdown=render_markdown(survey, stats, questions, summaries, overall, notes, attempted),
+                  short=render_short(survey, stats, overall))
+
+
+# ---------- rendering (Ukrainian, texts.py) ----------
+def _participants(stats: SurveyStats) -> str:
+    return texts.REPORT_PARTICIPANTS.format(started=stats.started, completed=stats.completed,
+                                            stopped=stats.stopped, in_progress=stats.in_progress)
+
+
+def _section(title: str, lines: list[str]) -> list[str]:
+    return [title, *lines, ""] if lines else []
+
+
+def render_markdown(survey: Survey, stats: SurveyStats, questions: list[Question],
+                    summaries: dict[int, QuestionSummary], overall: OverallSummary | None,
+                    notes: list[str], attempted: set[int]) -> str:
+    out = [texts.REPORT_TITLE.format(title=survey.title),
+           texts.REPORT_META.format(status=texts.REPORT_STATUS.get(survey.status, survey.status),
+                                    anon=texts.REPORT_YES if survey.is_anonymous else texts.REPORT_NO,
+                                    count=len(questions)), "",
+           texts.REPORT_PARTICIPANTS_H, _participants(stats), "",
+           texts.REPORT_MAIN_H, overall.executive_summary if overall else texts.REPORT_NO_OVERALL, ""]
+    for q in questions:
+        qs = stats.questions[q.id]
+        out += [texts.REPORT_QUESTION_H.format(n=q.order_index, text=q.text),
+                texts.REPORT_QUESTION_STATS.format(answered=qs.answered, full=qs.full, partial=qs.partial,
+                                                   skipped=qs.skipped, unanswered=qs.unanswered), ""]
+        s = summaries.get(q.id)
+        if s is None:
+            out += [texts.REPORT_AI_FAILED if q.id in attempted else texts.REPORT_NO_TEXT, ""]
+            continue
+        out += _section(texts.REPORT_FINDINGS_H, [f"- {f}" for f in s.key_findings])
+        themes = sorted(s.themes, key=lambda t: -len(t.supporting_answer_ids))
+        out += _section(texts.REPORT_THEMES_H, [texts.REPORT_THEME.format(theme=t.theme, n=len(t.supporting_answer_ids))
+                                                for t in themes])
+        out += _section(texts.REPORT_DISAGREE_H, [f"- {d}" for d in s.disagreements])
+        out += _section(texts.REPORT_QUOTES_H, [texts.REPORT_QUOTE.format(text=_norm(x.text)) for x in s.quotes])
+        out += _section(texts.REPORT_OPEN_H, [f"- {i}" for i in s.open_issues])
+    if overall:
+        out += _section(texts.REPORT_RECS_H, [f"- {r}" for r in overall.recommendations])
+    out += _section(texts.REPORT_NOTES_H, [f"- {n}" for n in notes])
+    out.append(texts.REPORT_FOOTER)
+    return "\n".join(out) + "\n"
+
+
+def render_short(survey: Survey, stats: SurveyStats, overall: OverallSummary | None) -> str:
+    executive = overall.executive_summary if overall else texts.REPORT_NO_OVERALL
+    if len(executive) > MAX_SHORT_EXECUTIVE:
+        executive = executive[:MAX_SHORT_EXECUTIVE].rsplit(" ", 1)[0] + "…"
+    return texts.SUMMARY_SHORT.format(title=survey.title, participants=_participants(stats), executive=executive)

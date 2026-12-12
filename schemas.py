@@ -138,7 +138,7 @@ class QuestionSummary(BaseModel):
     open_issues: list[str]
 
 
-class SurveySummary(BaseModel):
+class OverallSummary(BaseModel):
+    """Reduce step: built from the per-question summaries, not from raw answers."""
     executive_summary: str
-    question_summaries: list[QuestionSummary]
     recommendations: list[str]

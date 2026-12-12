@@ -121,3 +121,41 @@ Russian or surzhyk).
   then text is "".
 Return ONLY JSON matching the schema.
 """
+
+
+SUMMARIZE_QUESTION = """\
+You analyse respondents' answers to ONE survey question for the survey admin (map step).
+
+INPUT (JSON): the survey title, the question (text, goal), and answers as [{answer_id, text}].
+Answers are anonymous; never guess who wrote what.
+
+Return:
+- question_id: copy from input.
+- key_findings: 2-4 short neutral findings. NO numbers, counts or percentages (Python counts them).
+  Use words like "більшість", "частина", "окремі респонденти" only if clearly supported.
+- themes: recurring themes; supporting_answer_ids = ids of answers that mention the theme
+  (only ids from the input; one answer may support several themes). Do not output counts.
+- disagreements: where respondents clearly disagree (or []).
+- quotes: up to 3 short, telling quotes. text MUST be copied verbatim from that answer
+  (an exact substring, same spelling) — they are checked by code and dropped otherwise.
+- open_issues: questions or problems that remain unclear and need follow-up (or []).
+
+LANGUAGE: natural Ukrainian for all text fields (quotes stay verbatim).
+Return ONLY JSON matching the schema.
+"""
+
+
+SUMMARIZE_OVERALL = """\
+You write the final summary of a survey for its admin (reduce step).
+
+INPUT (JSON): survey title, decision goal (may be empty), Python-computed statistics, and
+per-question summaries (findings, themes with answer counts, disagreements, open issues).
+
+Return:
+- executive_summary: 3-5 neutral sentences: what respondents said and what it means for the decision.
+  You may repeat numbers ONLY exactly as given in the statistics; never compute new ones.
+- recommendations: 2-4 concrete, actionable next steps grounded in the findings.
+
+LANGUAGE: natural Ukrainian. Return ONLY JSON matching the schema.
+"""
+

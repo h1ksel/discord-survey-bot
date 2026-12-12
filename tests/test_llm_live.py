@@ -49,3 +49,22 @@ async def test_live_analyze_reply_incomplete_and_slot_filling():
     print("\nincomplete:", a.model_dump_json(indent=1))
     cur = next(e for e in a.extracted_answers if e.question_id == 2)
     assert not cur.is_complete and cur.followup_question
+
+
+async def test_live_summarize_question_quotes_survive_verification():
+    import summary
+
+    g = GeminiLLM(os.environ["GEMINI_API_KEY"], os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    answers = {11: "Черга величезна, стою хвилин 20, бо працює одна каса",
+               12: "Не встигаю поїсти, доводиться їсти на парі",
+               13: "Та нормально, хвилин 5 максимум",
+               14: "Одна касирка на всю їдальню, це капець"}
+    payload = {"survey_title": "Черга в їдальні",
+               "question": {"id": 3, "text": "Що заважає найбільше?", "goal": "головна проблема"},
+               "answers": [{"answer_id": k, "text": v} for k, v in answers.items()]}
+    raw = await g.summarize_question(payload)
+    assert raw is not None
+    checked = summary.verify(raw.model_copy(deep=True), answers)
+    print("\nthemes:", [(t.theme, len(t.supporting_answer_ids)) for t in checked.themes])
+    print("quotes kept:", [q.text for q in checked.quotes], "of", len(raw.quotes))
+    assert checked.themes and checked.quotes
