@@ -5,6 +5,7 @@ Reduce: one Gemini call on the per-question summaries + Python statistics.
 Rules:  every number is counted here; themes are counted as len(answer ids);
         quotes are kept only if they are verbatim substrings of the quoted answer;
         the LLM sees answer ids and texts only, never user ids or names.
+Names: only for NON-anonymous surveys, added by Python after verification (answer id -> author).
 """
 from __future__ import annotations
 
@@ -157,6 +158,20 @@ def verify(summary: QuestionSummary, answer_texts: dict[int, str]) -> QuestionSu
     return summary
 
 
+# ---------- names (non-anonymous surveys only, never sent to the LLM) ----------
+@dataclass
+class People:
+    by_session: dict[int, str]  # session id -> display name
+    by_answer: dict[int, str]   # answer id  -> display name (for quote attribution)
+    sessions: list[Session]
+
+    @classmethod
+    def build(cls, sessions: list[Session], answers: list[Answer]) -> "People":
+        by_session = {s.id: s.username or texts.REPORT_UNKNOWN_NAME for s in sessions}
+        return cls(by_session, {a.id: by_session.get(a.session_id, texts.REPORT_UNKNOWN_NAME) for a in answers},
+                   sessions)
+
+
 # ---------- orchestration ----------
 @dataclass
 class Report:
@@ -189,10 +204,12 @@ async def build_report(db: Database, llm: LLM, survey: Survey) -> Report | None:
     facts = {q.id: question_facts(q, answers) for q in questions}
     overall = await llm.summarize_overall(overall_payload(survey, stats, questions, summaries, facts)) \
         if summaries else None  # reduce
-    notes = [note for _, _, note in await db.get_notes(survey.id)]
+    people = None if survey.is_anonymous else People.build(sessions, answers)
+    notes = [(note, people.by_session.get(sid) if people else None)
+             for sid, _, note in await db.get_notes(survey.id)]
     log.info("summary for survey #%d: %d sessions, %d/%d questions summarised",
              survey.id, stats.started, len(summaries), len(questions))
-    return Report(markdown=render_markdown(survey, stats, questions, summaries, overall, notes, attempted, facts),
+    return Report(markdown=render_markdown(survey, stats, questions, summaries, overall, notes, attempted, facts, people),
                   short=render_short(survey, stats, overall))
 
 
@@ -208,13 +225,18 @@ def _section(title: str, lines: list[str]) -> list[str]:
 
 def render_markdown(survey: Survey, stats: SurveyStats, questions: list[Question],
                     summaries: dict[int, QuestionSummary], overall: OverallSummary | None,
-                    notes: list[str], attempted: set[int], facts: dict[int, dict | None]) -> str:
+                    notes: list[tuple[str, str | None]], attempted: set[int], facts: dict[int, dict | None],
+                    people: People | None = None) -> str:
     out = [texts.REPORT_TITLE.format(title=survey.title),
            texts.REPORT_META.format(status=texts.REPORT_STATUS.get(survey.status, survey.status),
                                     anon=texts.REPORT_YES if survey.is_anonymous else texts.REPORT_NO,
                                     count=len(questions)), "",
-           texts.REPORT_PARTICIPANTS_H, _participants(stats), "",
-           texts.REPORT_MAIN_H, overall.executive_summary if overall else texts.REPORT_NO_OVERALL, ""]
+           texts.REPORT_PARTICIPANTS_H, _participants(stats), ""]
+    if people:  # non-anonymous: who took part
+        out += _section(texts.REPORT_PEOPLE_H, [texts.REPORT_PERSON.format(
+            name=people.by_session[s.id], status=texts.REPORT_SESSION_STATUS.get(s.status, s.status))
+            for s in people.sessions])
+    out += [texts.REPORT_MAIN_H, overall.executive_summary if overall else texts.REPORT_NO_OVERALL, ""]
     for q in questions:
         qs = stats.questions[q.id]
         out += [texts.REPORT_QUESTION_H.format(n=q.order_index, text=q.text),
@@ -230,11 +252,15 @@ def render_markdown(survey: Survey, stats: SurveyStats, questions: list[Question
         out += _section(texts.REPORT_THEMES_H, [texts.REPORT_THEME.format(theme=t.theme, n=len(t.supporting_answer_ids))
                                                 for t in themes])
         out += _section(texts.REPORT_DISAGREE_H, [f"- {d}" for d in s.disagreements])
-        out += _section(texts.REPORT_QUOTES_H, [texts.REPORT_QUOTE.format(text=_norm(x.text)) for x in s.quotes])
+        out += _section(texts.REPORT_QUOTES_H, [
+            texts.REPORT_QUOTE_BY.format(text=_norm(x.text), name=people.by_answer[x.answer_id])
+            if people and x.answer_id in people.by_answer else texts.REPORT_QUOTE.format(text=_norm(x.text))
+            for x in s.quotes])
         out += _section(texts.REPORT_OPEN_H, [f"- {i}" for i in s.open_issues])
     if overall:
         out += _section(texts.REPORT_RECS_H, [f"- {r}" for r in overall.recommendations])
-    out += _section(texts.REPORT_NOTES_H, [f"- {n}" for n in notes])
+    out += _section(texts.REPORT_NOTES_H, [texts.REPORT_NOTE_BY.format(note=n, name=who) if who else f"- {n}"
+                                           for n, who in notes])
     out.append(texts.REPORT_FOOTER)
     return "\n".join(out) + "\n"
 

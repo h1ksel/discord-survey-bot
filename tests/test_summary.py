@@ -141,5 +141,8 @@ async def test_non_anonymous_survey_works_the_same_and_hides_names_from_llm(db, 
     await _answer_all(db, survey, 31, "Іван Відкритий", ["Ходжу щодня", "10 хвилин", "Одна каса працює"])
     spy = SpyLLM()
     report = await summary.build_report(db, spy, survey)
-    assert "Іван" not in json.dumps(spy.payloads, ensure_ascii=False) and "Іван" not in report.markdown
-    assert "Анонімне: ні" in report.markdown
+    assert "Іван" not in json.dumps(spy.payloads, ensure_ascii=False)  # never to the LLM
+    md = report.markdown
+    assert "Анонімне: ні" in md
+    assert "- Іван Відкритий — завершено" in md                     # who took part
+    assert "— *Іван Відкритий*" in md                                # quote attributed by Python
