@@ -15,6 +15,7 @@ import texts
 from drafts import DraftOutcome
 from models import Question, Survey
 from views.common import ensure_admin
+from views.public_view import build_public_embed, build_take_view
 
 log = logging.getLogger(__name__)
 
@@ -104,8 +105,9 @@ class DraftButton(discord.ui.DynamicItem[discord.ui.Button],
             await interaction.response.defer()  # LLM call may take > 3 s
             outcome = await drafts.regenerate(bot.db, bot.llm, self.survey_id)
             await _show(interaction, outcome)
-        else:  # approve: implemented in step 3b
-            await interaction.response.send_message(texts.APPROVE_COMING_SOON, ephemeral=True)
+        else:
+            await interaction.response.defer()
+            await _publish(interaction, self.survey_id)
 
 
 class ClarifyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"clarify:(?P<sid>\d+)"):
@@ -157,6 +159,43 @@ class ClarifyModal(discord.ui.Modal, title=texts.CLARIFY_MODAL_TITLE):
         bot = interaction.client
         outcome = await drafts.add_clarification(bot.db, bot.llm, self.survey_id, self.answer.value)
         await _show(interaction, outcome)
+
+
+_publishing: set[int] = set()  # guards against a double click posting twice
+
+
+async def _publish(interaction: discord.Interaction, survey_id: int) -> None:
+    """'Узгодити': validate -> post to the public channel -> only then mark active."""
+    if survey_id in _publishing:
+        return
+    _publishing.add(survey_id)
+    try:
+        bot = interaction.client
+        survey, err = await drafts.check_can_publish(bot.db, survey_id)
+        if err:
+            await interaction.followup.send(texts.ERRORS[err], ephemeral=True)
+            return
+        questions = await bot.db.get_questions(survey_id)
+        channel_mention = f"<#{survey.public_channel_id}>"
+        try:
+            channel = bot.get_channel(survey.public_channel_id) or await bot.fetch_channel(survey.public_channel_id)
+            public_msg = await channel.send(embed=build_public_embed(survey, len(questions)),
+                                            view=build_take_view([survey_id]))
+        except discord.HTTPException as exc:  # Forbidden / NotFound are subclasses
+            log.warning("publish #%d failed: %s", survey_id, exc)
+            await interaction.followup.send(
+                texts.ERRORS[drafts.ERR_POST_FAILED].format(channel=channel_mention), ephemeral=True)
+            return
+
+        survey = await drafts.mark_published(bot.db, survey_id, public_msg.id)
+        # Freeze the draft message: published title, no more buttons.
+        embed = build_draft_embed(survey, questions, [], notes_are_changes=False)
+        embed.title = texts.DRAFT_PUBLISHED_TITLE.format(title=survey.title, version=survey.version)[:256]
+        embed.color = discord.Color.green()
+        await interaction.edit_original_response(embed=embed, view=None)
+        await interaction.followup.send(texts.PUBLISHED_CONFIRM.format(channel=channel_mention), ephemeral=True)
+    finally:
+        _publishing.discard(survey_id)
 
 
 async def _show(interaction: discord.Interaction, outcome: DraftOutcome,

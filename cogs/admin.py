@@ -1,13 +1,21 @@
-"""Admin slash commands: /ping, /survey."""
+"""Admin slash commands: /ping, /survey, /close. Plus /participate for everyone."""
 from __future__ import annotations
+
+import logging
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+import drafts
 import texts
 from views.common import ensure_admin
 from views.modals import SurveyMaterialModal
+from views.public_view import build_closed_embed, build_take_view
+
+log = logging.getLogger(__name__)
+
+MAX_LISTED = 20  # Discord allows 25 buttons per message
 
 
 class AdminCog(commands.Cog):
@@ -22,6 +30,7 @@ class AdminCog(commands.Cog):
             texts.PING_REPLY.format(latency_ms=latency_ms), ephemeral=True
         )
 
+    # ---------- /survey ----------
     @app_commands.command(name="survey", description=texts.SURVEY_DESCRIPTION)
     @app_commands.guild_only()
     @app_commands.rename(anonymous=texts.SURVEY_PARAM_ANON, channel=texts.SURVEY_PARAM_CHANNEL)
@@ -32,6 +41,59 @@ class AdminCog(commands.Cog):
         if not await ensure_admin(interaction):
             return
         await interaction.response.send_modal(SurveyMaterialModal(anonymous, channel.id))
+
+    # ---------- /participate (everyone) ----------
+    @app_commands.command(name="participate", description=texts.PARTICIPATE_DESCRIPTION)
+    @app_commands.guild_only()
+    async def participate(self, interaction: discord.Interaction) -> None:
+        """Only 'active' surveys are listed: drafts are invisible to respondents."""
+        surveys = (await self.bot.db.list_surveys(interaction.guild_id, status="active"))[:MAX_LISTED]
+        if not surveys:
+            await interaction.response.send_message(texts.PARTICIPATE_NONE, ephemeral=True)
+            return
+        lines, labels = [], []
+        for s in surveys:
+            count = len(await self.bot.db.get_questions(s.id))
+            lines.append(texts.PARTICIPATE_LINE.format(id=s.id, title=s.title, count=count))
+            labels.append(f"#{s.id} · {s.title}")
+        await interaction.response.send_message(
+            texts.PARTICIPATE_HEADER + "\n" + "\n".join(lines),
+            view=build_take_view([s.id for s in surveys], labels), ephemeral=True)
+
+    # ---------- /close ----------
+    @app_commands.command(name="close", description=texts.CLOSE_DESCRIPTION)
+    @app_commands.guild_only()
+    @app_commands.rename(survey_id=texts.CLOSE_PARAM)
+    @app_commands.describe(survey_id=texts.CLOSE_PARAM_DESC)
+    async def close(self, interaction: discord.Interaction, survey_id: int) -> None:
+        if not await ensure_admin(interaction):
+            return
+        survey, err = await drafts.close(self.bot.db, survey_id, interaction.guild_id)
+        if err:
+            await interaction.response.send_message(texts.ERRORS[err], ephemeral=True)
+            return
+        await interaction.response.send_message(
+            texts.CLOSE_DONE.format(id=survey.id, title=survey.title), ephemeral=True)
+        await self._mark_public_post_closed(survey)
+
+    @close.autocomplete("survey_id")
+    async def _close_autocomplete(self, interaction: discord.Interaction, current: str):
+        """Suggest active surveys by id/title as the admin types."""
+        surveys = await self.bot.db.list_surveys(interaction.guild_id, status="active")
+        return [app_commands.Choice(name=f"#{s.id} · {s.title}"[:100], value=s.id)
+                for s in surveys if current.lower() in f"{s.id} {s.title}".lower()][:25]
+
+    async def _mark_public_post_closed(self, survey) -> None:
+        """Best effort: the post may have been deleted or the bot lost access."""
+        if not (survey.public_channel_id and survey.public_message_id):
+            return
+        try:
+            channel = self.bot.get_channel(survey.public_channel_id) or \
+                await self.bot.fetch_channel(survey.public_channel_id)
+            message = await channel.fetch_message(survey.public_message_id)
+            await message.edit(embed=build_closed_embed(survey), view=None)
+        except discord.HTTPException as exc:
+            log.warning("could not update public post of #%d: %s", survey.id, exc)
 
 
 async def setup(bot: commands.Bot) -> None:

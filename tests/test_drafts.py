@@ -73,3 +73,34 @@ async def test_llm_failure_is_reported_not_raised(db):
                                     is_anonymous=False, guild_id=1, created_by=1,
                                     admin_channel_id=None, public_channel_id=None)
     assert out.error == drafts.ERR_LLM_FAILED
+
+
+# ---------- publish & close ----------
+async def test_publish_requires_questions_and_channel(db):
+    out = await new_draft(db, "черга")  # clarification only, no questions yet
+    _, err = await drafts.check_can_publish(db, out.survey.id)
+    assert err == drafts.ERR_NO_QUESTIONS
+
+
+async def test_publish_then_close(db):
+    out = await new_draft(db)
+    survey, err = await drafts.check_can_publish(db, out.survey.id)
+    assert err is None
+    survey = await drafts.mark_published(db, survey.id, public_message_id=555)
+    assert survey.status == "active" and survey.public_message_id == 555
+    # published survey can't be edited or published again
+    _, err = await drafts.check_can_publish(db, survey.id)
+    assert err == drafts.ERR_NOT_DRAFT
+
+    closed, err = await drafts.close(db, survey.id, guild_id=1)
+    assert err is None and closed.status == "closed" and closed.closed_at
+    _, err = await drafts.close(db, survey.id, guild_id=1)
+    assert err == drafts.ERR_ALREADY_CLOSED
+
+
+async def test_cannot_close_draft_or_other_guild(db):
+    out = await new_draft(db)
+    _, err = await drafts.close(db, out.survey.id, guild_id=1)
+    assert err == drafts.ERR_NOT_ACTIVE
+    _, err = await drafts.close(db, out.survey.id, guild_id=999)
+    assert err == drafts.ERR_NOT_FOUND
