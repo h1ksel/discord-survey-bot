@@ -75,6 +75,8 @@ def merge_edit(current: list[Question] | list[NewQuestion], edit: DraftEdit) -> 
             if eq.text != orig.text:
                 log.warning("edit: model paraphrased untouched Q%d, restored original", src)
         else:
+            if not eq.changed:
+                log.warning("edit: unchanged question has invalid source_order_index=%s, using model text", src)
             merged.append(NewQuestion(eq.text, eq.goal, eq.completion_criteria, eq.q_type))
     return EditResult(merged, edit.change_summary)
 
