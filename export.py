@@ -1,0 +1,75 @@
+"""CSV export of all answers. No Discord, no LLM.
+
+One row per respondent, two columns per question (answer + its status).
+- Encoding utf-8-sig (BOM) so Excel shows Cyrillic correctly; ';' separator, which Excel with a
+  Ukrainian/Russian locale expects (Numbers and Google Sheets detect it too).
+- Anonymous survey: no names, no Discord ids, just «Респондент #N».
+- Cells that start with = + - @ are prefixed with ' so a spreadsheet never runs them as formulas.
+"""
+from __future__ import annotations
+
+import csv
+import io
+
+import texts
+from db import Database
+from models import Answer, Question, Session, Survey
+
+DELIMITER = ";"
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def safe_cell(value: object) -> str:
+    """Text as the spreadsheet should show it, never as a formula."""
+    text = "" if value is None else str(value)
+    return "'" + text if text.startswith(_FORMULA_START) else text
+
+
+def header(survey: Survey, questions: list[Question]) -> list[str]:
+    cols = [texts.CSV_RESPONDENT]
+    if not survey.is_anonymous:
+        cols.append(texts.CSV_DISCORD_ID)
+    cols += [texts.CSV_SESSION_STATUS, texts.CSV_STARTED]
+    for q in questions:
+        cols += [texts.CSV_QUESTION.format(n=q.order_index, text=q.text),
+                 texts.CSV_QUESTION_STATUS.format(n=q.order_index)]
+    return cols
+
+
+def rows(survey: Survey, questions: list[Question], sessions: list[Session],
+         answers: list[Answer]) -> list[list[str]]:
+    by_session: dict[int, dict[int, Answer]] = {}
+    for a in answers:
+        by_session.setdefault(a.session_id, {})[a.question_id] = a
+    out = []
+    for n, s in enumerate(sessions, 1):
+        if survey.is_anonymous:
+            row = [texts.CSV_ANON_NAME.format(n=n)]  # nothing that identifies the person
+        else:
+            row = [s.username or "", str(s.user_id)]
+        row += [texts.CSV_SESSION_STATUSES.get(s.status, s.status), (s.created_at or "")[:10]]
+        mine = by_session.get(s.id, {})
+        for q in questions:
+            a = mine.get(q.id)
+            status = a.status if a else "unanswered"
+            row += [(a.answer_text or "") if a else "", texts.CSV_ANSWER_STATUSES.get(status, status)]
+        out.append([safe_cell(c) for c in row])
+    return out
+
+
+def to_csv_bytes(header_row: list[str], data: list[list[str]]) -> bytes:
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=DELIMITER, quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
+    writer.writerow([safe_cell(c) for c in header_row])
+    writer.writerows(data)
+    return buf.getvalue().encode("utf-8-sig")
+
+
+async def build_csv(db: Database, survey: Survey) -> tuple[bytes, int] | None:
+    """(file bytes, respondent count), or None if nobody has started the survey yet."""
+    sessions = await db.list_sessions(survey.id)
+    if not sessions:
+        return None
+    questions = await db.get_questions(survey.id)
+    answers = await db.get_survey_answers(survey.id)
+    return to_csv_bytes(header(survey, questions), rows(survey, questions, sessions, answers)), len(sessions)

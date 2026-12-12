@@ -1,4 +1,4 @@
-"""Admin slash commands: /ping, /survey, /close, /summary. Plus /participate for everyone."""
+"""Admin slash commands: /ping, /survey, /close, /summary, /export. Plus /participate for everyone."""
 from __future__ import annotations
 
 import io
@@ -10,6 +10,7 @@ from discord.ext import commands
 
 import audio
 import drafts
+import export
 import summary
 import texts
 from llm import LLMRateLimited
@@ -140,6 +141,37 @@ class AdminCog(commands.Cog):
 
     @summary_cmd.autocomplete("survey_id")
     async def _summary_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._published_choices(interaction, current)
+
+    # ---------- /export ----------
+    @app_commands.command(name="export", description=texts.EXPORT_DESCRIPTION)
+    @app_commands.guild_only()
+    @app_commands.rename(survey_id=texts.EXPORT_PARAM)
+    @app_commands.describe(survey_id=texts.EXPORT_PARAM_DESC)
+    async def export_cmd(self, interaction: discord.Interaction, survey_id: int) -> None:
+        """CSV file, visible only to the admin who asked."""
+        if not await ensure_admin(interaction):
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)  # big surveys may take > 3 s
+        survey = await self.bot.db.get_survey(survey_id)
+        if survey is None or survey.guild_id != interaction.guild_id:
+            await interaction.followup.send(texts.ERRORS["not_found"], ephemeral=True)
+            return
+        result = await export.build_csv(self.bot.db, survey)
+        if result is None:
+            await interaction.followup.send(texts.EXPORT_NO_DATA.format(title=survey.title), ephemeral=True)
+            return
+        data, count = result
+        anon_line = texts.EXPORT_ANON_LINE if survey.is_anonymous else texts.EXPORT_NOT_ANON_LINE
+        await interaction.followup.send(
+            texts.EXPORT_READY.format(title=survey.title, count=count, anon_line=anon_line),
+            file=discord.File(io.BytesIO(data), filename=f"opytuvannia_{survey.id}.csv"), ephemeral=True)
+
+    @export_cmd.autocomplete("survey_id")
+    async def _export_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._published_choices(interaction, current)
+
+    async def _published_choices(self, interaction: discord.Interaction, current: str):
         """Published and closed surveys (drafts have no answers)."""
         surveys = [s for s in await self.bot.db.list_surveys(interaction.guild_id) if s.status != "draft"]
         return [app_commands.Choice(name=f"#{s.id} · {s.title}"[:100], value=s.id)
