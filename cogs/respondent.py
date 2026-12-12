@@ -13,7 +13,9 @@ import discord
 from discord.ext import commands
 
 import audio
+import brain
 import interview
+import ratelimit
 import texts
 from brain import TurnResult
 from models import Session, Survey
@@ -184,6 +186,7 @@ def _audio_attachment(message: discord.Message) -> tuple[discord.Attachment, str
 class RespondentCog(commands.Cog):
     def __init__(self, bot: commands.Bot) -> None:
         self.bot = bot
+        self.limiter = ratelimit.RateLimiter()  # protects the Gemini quota from message spam
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message) -> None:
@@ -206,6 +209,16 @@ class RespondentCog(commands.Cog):
             session = await db.get_session_by_id(session.id)  # fresh state after waiting for the lock
             if session.status != "in_progress":
                 return
+            needs_ai = voice is not None or brain.classify_command(text) is None  # commands are free
+            if needs_ai:
+                wait = self.limiter.wait_time(message.author.id)
+                if wait > ratelimit.MAX_WAIT_S:  # real spam: ask to resend, nothing is saved
+                    await message.channel.send(texts.SLOW_DOWN)
+                    return
+                if wait > 0:  # just fast typing: hold the message a little, don't lose it
+                    log.info("session #%d: rate limit, waiting %.1fs", session.id, wait)
+                    await asyncio.sleep(wait)
+                self.limiter.record(message.author.id)
             async with message.channel.typing():  # "бот друкує…" while Gemini thinks
                 if voice:
                     result = await self._handle_voice(session, *voice)
