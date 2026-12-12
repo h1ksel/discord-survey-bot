@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 
 import texts
 from config import MAX_REPHRASES
-from llm import LLM, LLMRateLimited
+from llm import LLM, LLMRateLimited, LLMUnavailable
 from models import Answer, Question, Session, Survey
 from schemas import ExtractedAnswer
 
@@ -155,6 +155,9 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
         analysis = await llm.analyze_reply(questions, cur.id, answers, text, session.pending_clash)
     except LLMRateLimited:
         return TurnResult(messages=[texts.LLM_BUSY])
+    except LLMUnavailable:  # Gemini is down: say so honestly, don't blame the respondent's wording
+        log.warning("session #%d: Gemini unavailable -> nothing saved", session.id)
+        return TurnResult(messages=[texts.LLM_UNAVAILABLE])
     if analysis is None:  # invalid JSON twice -> "uncertain": change nothing, ask to rephrase
         log.warning("session #%d: analysis failed -> uncertain", session.id)
         return TurnResult(messages=[texts.UNCERTAIN])
@@ -300,7 +303,8 @@ def _resolve_clash(session: Session, analysis, q_by_id: dict, questions, answers
     if res.resolved and corrected:
         result.messages.append(texts.CLASH_THANKS)
     else:  # unclear -> the latest statement wins; no second round of questions
-        corrected = {conflicting: clash["new_phrase"]}
+        latest = clash["new_phrase"]
+        corrected = {conflicting: latest} if latest and latest != "—" else {}  # never save a bare dash
         result.messages.append(texts.CLASH_ACCEPT_LATEST)
     for qid, text in corrected.items():
         result.answer_updates.append(AnswerUpdate(qid, {"answer_text": text, "status": "full"}))

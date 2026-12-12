@@ -13,7 +13,7 @@ import drafts
 import export
 import summary
 import texts
-from llm import LLMRateLimited
+from llm import LLMRateLimited, LLMUnavailable
 from views.common import ensure_admin
 from views.modals import SurveyMaterialModal, send_new_draft
 from views.public_view import build_closed_embed, build_take_view
@@ -130,8 +130,9 @@ class AdminCog(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)  # several Gemini calls
         try:
             report = await summary.build_report(self.bot.db, self.bot.llm, survey)
-        except LLMRateLimited:
-            await interaction.followup.send(texts.ERRORS["rate_limited"], ephemeral=True)
+        except LLMUnavailable as exc:  # includes LLMRateLimited
+            code = "rate_limited" if isinstance(exc, LLMRateLimited) else "llm_unavailable"
+            await interaction.followup.send(texts.ERRORS[code], ephemeral=True)
             return
         if report is None:
             await interaction.followup.send(texts.SUMMARY_NO_ANSWERS.format(title=survey.title), ephemeral=True)

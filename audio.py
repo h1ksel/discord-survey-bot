@@ -9,7 +9,7 @@ import logging
 import os
 from dataclasses import dataclass
 
-from llm import LLM, LLMRateLimited
+from llm import LLM, LLMRateLimited, LLMUnavailable
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ async def transcribe(llm: LLM, data: bytes, mime: str) -> VoiceText:
         return VoiceText(error="too_big")
     try:
         result = await llm.transcribe_audio(data, mime)
-    except LLMRateLimited:
+    except (LLMRateLimited, LLMUnavailable):
         return VoiceText(error="busy")
     if result is None:
         return VoiceText(error="failed")

@@ -234,3 +234,17 @@ def test_undo_words():
     assert brain.classify_command("Назад!") == "undo"
     assert brain.classify_command("змінити відповідь") == "undo"
     assert brain.classify_command("хочу змінити ціни") is None
+
+
+async def test_gemini_down_says_service_unavailable_not_rephrase():
+    from llm import LLMUnavailable
+    questions = [Question(1, 1, 1, "Як часто?", "g", "c", "open", 2)]
+    answers = [Answer(1, 1, 1, None, "unanswered", 0, 0, None, "")]
+    session = Session(1, 1, 42, "u", 5, "thread", "in_progress", 1, 0, None, "", "")
+
+    class Down:
+        async def analyze_reply(self, *a, **k):
+            raise LLMUnavailable("503")
+
+    result = await brain.process_user_turn(None, questions, session, answers, "як попало", Down())
+    assert result.messages == [texts.LLM_UNAVAILABLE] and not result.answer_updates
