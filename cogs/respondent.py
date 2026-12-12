@@ -47,9 +47,18 @@ async def send_turn(channel: discord.abc.Messageable, session: Session, result: 
 
 
 async def _session_channel(bot: commands.Bot, session: Session, user: discord.abc.User):
-    if session.channel_type == "dm":
-        return await user.create_dm()
-    return bot.get_channel(session.channel_id) or await bot.fetch_channel(session.channel_id)
+    """The session's thread/DM, or None if it is gone (thread deleted, no access)."""
+    try:
+        if session.channel_type == "dm":
+            return await user.create_dm()
+        channel = bot.get_channel(session.channel_id) or await bot.fetch_channel(session.channel_id)
+        if isinstance(channel, discord.Thread) and channel.archived:  # private threads auto-archive
+            await channel.edit(archived=False)
+        return channel
+    except discord.HTTPException as exc:  # NotFound / Forbidden
+        log.warning("session #%d: old %s %s unreachable: %s", session.id, session.channel_type,
+                    session.channel_id, exc)
+        return None
 
 
 # ---------- take button ----------
@@ -77,6 +86,13 @@ async def start_interview_from_button(interaction: discord.Interaction, survey_i
         if entry.kind == "resume":
             try:
                 channel = await _session_channel(bot, entry.session, user)
+                if channel is None:  # old thread deleted: continue in a new one, answers are kept
+                    channel, channel_type, _ = await _open_place(bot, entry.survey, user, progress.total)
+                    if channel is None:
+                        await interaction.followup.send(texts.TAKE_FAILED, ephemeral=True)
+                        return
+                    await db.update_session(entry.session.id, channel_id=channel.id, channel_type=channel_type)
+                    log.info("session #%d moved to %s %s", entry.session.id, channel_type, channel.id)
                 result = await interview.resume(db, entry.session)
                 await send_turn(channel, entry.session, result, progress)
             except discord.HTTPException as exc:
@@ -93,18 +109,8 @@ async def start_interview_from_button(interaction: discord.Interaction, survey_i
 async def _start_new(interaction: discord.Interaction, survey: Survey, progress: interview.Progress) -> None:
     """Open the interview where INTERVIEW_MODE says (thread by default); the other place is the fallback."""
     bot, user = interaction.client, interaction.user
-    total = progress.total
     db = bot.db  # type: ignore[attr-defined]
-
-    order = ["thread", "dm"] if bot.config.interview_mode == "thread" else ["dm", "thread"]
-    channel, channel_type = None, None
-    for place in order:
-        channel = await (_create_private_thread(bot, survey, user, total) if place == "thread"
-                         else _open_dm(user, survey, total))
-        if channel is not None:
-            channel_type = place
-            break
-        log.info("could not open %s for %s, trying the next option", place, user.id)
+    channel, channel_type, preferred = await _open_place(bot, survey, user, progress.total)
     if channel is None:
         await interaction.followup.send(texts.TAKE_FAILED, ephemeral=True)
         return
@@ -119,8 +125,41 @@ async def _start_new(interaction: discord.Interaction, survey: Survey, progress:
     if channel_type == "thread":
         reply = texts.TAKE_SENT_THREAD.format(thread=channel.mention)
     else:  # say honestly when DM is only the fallback for a thread that could not be created
-        reply = texts.TAKE_SENT_DM_FALLBACK if order[0] == "thread" else texts.TAKE_SENT_DM
+        reply = texts.TAKE_SENT_DM_FALLBACK if preferred == "thread" else texts.TAKE_SENT_DM
     await interaction.followup.send(reply, ephemeral=True)
+
+
+async def _open_place(bot, survey: Survey, user, total: int):
+    """(channel, "thread"|"dm", preferred place) where INTERVIEW_MODE says; the other place is the fallback.
+    channel is None if neither works."""
+    order = ["thread", "dm"] if bot.config.interview_mode == "thread" else ["dm", "thread"]
+    for place in order:
+        channel = await (_create_private_thread(bot, survey, user, total) if place == "thread"
+                         else _open_dm(user, survey, total))
+        if channel is not None:
+            return channel, place, order[0]
+        log.info("could not open %s for %s, trying the next option", place, user.id)
+    log.warning("survey #%d: neither a private thread nor a DM works for user %s", survey.id, user.id)
+    return None, None, order[0]
+
+
+async def _survey_parent(bot, survey: Survey):
+    """Channel to open private threads in: where the survey was published, else the /setup survey channel."""
+    ids = [survey.public_channel_id]
+    settings = await bot.db.get_guild_settings(survey.guild_id)
+    if settings.get("survey_channel_id") not in ids:
+        ids.append(settings.get("survey_channel_id"))
+    for channel_id in filter(None, ids):
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+        except discord.HTTPException as exc:  # the channel was deleted or the bot lost access
+            log.warning("survey #%d: channel %s unusable for threads: %s", survey.id, channel_id, exc)
+            continue
+        perms = channel.permissions_for(channel.guild.me)
+        if perms.create_private_threads and perms.send_messages_in_threads:
+            return channel
+        log.warning("survey #%d: no thread permissions in #%s (run /setup to repair)", survey.id, channel.name)
+    return None
 
 
 async def _open_dm(user, survey: Survey, total: int):
@@ -129,7 +168,8 @@ async def _open_dm(user, survey: Survey, total: int):
         channel = await user.create_dm()
         await channel.send(interview.onboarding_text(survey, total, in_thread=False))
         return channel
-    except discord.HTTPException:  # Forbidden (DMs closed) or any other API error
+    except discord.HTTPException as exc:  # Forbidden (DMs closed) or any other API error
+        log.info("DM to %s failed: %s", user.id, exc)
         return None
 
 
@@ -137,14 +177,17 @@ async def _create_private_thread(bot, survey: Survey, user, total: int):
     """Returns the new private thread, or None (and no leftover thread) on failure."""
     thread = None
     try:
-        parent = bot.get_channel(survey.public_channel_id) or await bot.fetch_channel(survey.public_channel_id)
+        parent = await _survey_parent(bot, survey)
+        if parent is None:
+            return None
         thread = await parent.create_thread(name=texts.THREAD_NAME.format(title=survey.title)[:100],
                                             type=discord.ChannelType.private_thread, invitable=False)
         await thread.add_user(user)
         await thread.send(f"{user.mention}\n" + interview.onboarding_text(survey, total, in_thread=True))
         return thread
     except discord.HTTPException as exc:  # e.g. missing "Create Private Threads" permission
-        log.warning("private thread for survey #%d failed: %s", survey.id, exc)
+        log.warning("private thread for survey #%d failed (%s %s): %s", survey.id,
+                    type(exc).__name__, getattr(exc, "code", ""), exc)
         if thread is not None:  # don't leave an empty orphan thread behind
             try:
                 await thread.delete()

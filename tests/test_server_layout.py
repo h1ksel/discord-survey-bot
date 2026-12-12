@@ -48,3 +48,28 @@ def test_members_cannot_chat_in_survey_channel_but_can_answer_in_threads():
     everyone = surveys.overwrites["everyone"]
     assert everyone["send_messages"] is False and everyone["send_messages_in_threads"] is True
     assert sl.LAYOUT[1].overwrites["everyone"]["view_channel"] is False  # organizers' category is hidden
+
+
+def test_repair_finds_missing_bot_thread_permissions():
+    """A survey channel from an older /setup (or edited by hand): the bot lost thread rights."""
+    spec = sl.LAYOUT[0].channels[0].overwrites
+    current = {"everyone": dict(spec["everyone"]), "organizers": dict(spec["organizers"]),
+               "bot": {**spec["bot"], "create_private_threads": None, "send_messages_in_threads": False}}
+    assert sl.overwrite_fixes(current, spec) == {
+        "bot": {"create_private_threads": True, "send_messages_in_threads": True}}
+
+
+def test_repair_of_correct_channel_changes_nothing():
+    spec = sl.LAYOUT[0].channels[0].overwrites
+    assert sl.overwrite_fixes({who: dict(r) for who, r in spec.items()}, spec) == {}
+
+
+def test_repair_of_channel_without_overwrites_sets_everything():
+    spec = sl.LAYOUT[1].overwrites
+    assert sl.overwrite_fixes({}, spec) == spec
+
+
+def test_survey_channel_lets_bot_run_private_threads():
+    bot = sl.LAYOUT[0].channels[0].overwrites["bot"]
+    for perm in ("view_channel", "send_messages", "create_private_threads", "send_messages_in_threads"):
+        assert bot[perm] is True

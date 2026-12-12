@@ -1,6 +1,7 @@
 """Base server layout for /setup: what to create and with which permissions. No Discord imports.
 
-The cog turns these specs into real roles/channels. Permission overwrites are plain dicts
+The cog turns these specs into real roles/channels and, for existing ones, restores
+the permission overwrites the bot needs (overwrite_fixes). Permission overwrites are plain dicts
 (permission name -> allow/deny) so they can be inspected and tested without Discord.
 """
 from __future__ import annotations
@@ -76,6 +77,21 @@ def needed_bot_permissions() -> set[str]:
             for rules in spec.overwrites.values():
                 perms |= set(rules)
     return perms
+
+
+def overwrite_fixes(current: dict[str, dict[str, bool | None]], spec: Overwrites) -> Overwrites:
+    """Rules of `spec` that an existing channel does not have yet: who -> {permission: value}.
+
+    `current` is what the channel has now (None = not set). Other targets and permissions the
+    admin set by hand are left alone; /setup only restores what the bot itself needs to work.
+    """
+    fixes: Overwrites = {}
+    for who, rules in spec.items():
+        have = current.get(who, {})
+        wrong = {perm: value for perm, value in rules.items() if have.get(perm) is not value}
+        if wrong:
+            fixes[who] = wrong
+    return fixes
 
 
 def norm(name: str) -> str:
