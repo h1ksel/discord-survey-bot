@@ -8,6 +8,7 @@ from discord.ext import commands
 
 from config import Config
 from db import Database
+from llm import LLM, create_llm
 from permissions import should_ignore_author
 
 log = logging.getLogger(__name__)
@@ -29,6 +30,7 @@ class SurveyBot(commands.Bot):
         super().__init__(command_prefix=commands.when_mentioned, intents=build_intents())
         self.config = config
         self.db: Database | None = None  # opened in setup_hook
+        self.llm: LLM = create_llm(config)  # Gemini or offline mock
 
     async def setup_hook(self) -> None:
         """Runs once before connecting: open DB, load cogs, register slash commands."""
