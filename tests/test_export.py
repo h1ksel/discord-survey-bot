@@ -13,10 +13,13 @@ LLM = MockLLM()
 
 
 async def _fill(db, survey):
+    named = not survey.is_anonymous  # non-anonymous surveys ask «Ім'я та прізвище» first
     s1, _ = await interview.begin(db, survey, 501, "Петро Секретний", 901, "thread")
-    for t in ["Ходжу щодня", "10 хвилин", "=HYPERLINK(\"http://evil\")"]:
+    for t in (["Петро Шевченко"] if named else []) + ["Ходжу щодня", "10 хвилин", "=HYPERLINK(\"http://evil\")"]:
         await interview.handle_text(db, LLM, await db.get_session_by_id(s1.id), t)
     s2, _ = await interview.begin(db, survey, 502, "Олена", 902, "thread")
+    if named:
+        await interview.handle_text(db, LLM, await db.get_session_by_id(s2.id), "Олена Коваленко")
     await interview.handle_button(db, s2, "skip")
     await interview.handle_text(db, LLM, await db.get_session_by_id(s2.id), "стоп")
 
@@ -51,8 +54,10 @@ async def test_non_anonymous_export_has_names_and_ids(db, active_survey):
     survey = await db.get_survey(active_survey.id)
     await _fill(db, survey)
     rows = _parse((await export.build_export(db, survey)).csv)
-    assert rows[0][:2] == [texts.CSV_RESPONDENT, texts.CSV_DISCORD_ID]
-    assert rows[1][:2] == ["Петро Секретний", "501"] and rows[2][:2] == ["Олена", "502"]
+    assert rows[0][:3] == [texts.CSV_FULL_NAME, texts.CSV_DISCORD_NAME, texts.CSV_DISCORD_ID]
+    assert rows[1][:3] == ["Петро Шевченко", "Петро Секретний", "501"]
+    assert rows[2][:3] == ["Олена Коваленко", "Олена", "502"]
+    assert rows[1][5] == "ходжу щодня: повна відповідь"            # the name is not an answer
 
 
 async def test_formulas_are_neutralised(db, active_survey):
@@ -110,4 +115,4 @@ async def test_xlsx_non_anonymous_has_names(db, active_survey):
     survey = await db.get_survey(active_survey.id)
     await _fill(db, survey)
     ws = _book((await export.build_export(db, survey)).xlsx)[texts.XLSX_SHEET_ANSWERS]
-    assert [ws["A2"].value, ws["B2"].value] == ["Петро Секретний", "501"]
+    assert [ws["A2"].value, ws["B2"].value, ws["C2"].value] == ["Петро Шевченко", "Петро Секретний", "501"]

@@ -125,11 +125,12 @@ async def test_migration_adds_undo_column(tmp_path):
     await (await Database.open(path)).close()
     async with aiosqlite.connect(path) as conn:  # turn it into a DB from before undo existed
         await conn.execute("ALTER TABLE sessions DROP COLUMN undo_json")
+        await conn.execute("ALTER TABLE sessions DROP COLUMN full_name")
         await conn.commit()
     db = await Database.open(path)
     cols = {r["name"] for r in await db._fetchall("PRAGMA table_info(sessions)")}
     await db.close()
-    assert "undo_json" in cols
+    assert {"undo_json", "full_name"} <= cols
 
 
 async def test_guild_settings_upsert(db):

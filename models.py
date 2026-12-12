@@ -85,6 +85,12 @@ class Session(_FromRow):
     created_at: str
     updated_at: str
     undo_json: str | None = None  # snapshot to restore on «Змінити попередню відповідь»
+    full_name: str | None = None  # «Ім'я Прізвище», asked only in non-anonymous surveys
+
+    @property
+    def display_name(self) -> str | None:
+        """Name for organisers: the full name the person typed, else their Discord name."""
+        return self.full_name or self.username
 
     @property
     def pending_clash(self) -> dict | None:

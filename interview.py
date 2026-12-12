@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import audio
 import brain
+import names
 import texts
 from brain import TurnResult
 from db import Database
@@ -66,6 +67,11 @@ async def begin(db: Database, survey: Survey, user_id: int, username: str,
     """Create the session and pick the first question."""
     session = await db.create_session(survey_id=survey.id, user_id=user_id, username=username,
                                       channel_id=channel_id, channel_type=channel_type)
+    if needs_name(survey, session):  # non-anonymous: the name comes before the first question
+        result = TurnResult(messages=[texts.ASK_NAME])
+        await _log_bot(db, session, result)
+        log.info("session #%d started (survey #%d, %s), asking for the name", session.id, survey.id, channel_type)
+        return session, result
     questions = await db.get_questions(survey.id)
     result = brain.start(questions, await db.get_answers(session.id))
     await _apply(db, session, result)
@@ -73,10 +79,19 @@ async def begin(db: Database, survey: Survey, user_id: int, username: str,
     return await db.get_session_by_id(session.id), result  # fresh: current_question_id is set
 
 
+def needs_name(survey: Survey | None, session: Session) -> bool:
+    """Non-anonymous surveys start by asking «Ім'я та прізвище»; anonymous ones never ask or store it."""
+    return survey is not None and not survey.is_anonymous and not session.full_name
+
+
 async def resume(db: Database, session: Session) -> TurnResult:
     """Re-ask the current question (also re-activates a stopped session)."""
     if session.status == "stopped":
         await db.update_session(session.id, status="in_progress")
+    if needs_name(await db.get_survey(session.survey_id), session):  # stopped/restarted before the name
+        result = TurnResult(messages=[texts.RESUME, texts.ASK_NAME])
+        await _log_bot(db, session, result)
+        return result
     questions = await db.get_questions(session.survey_id)
     answers = await db.get_answers(session.id)
     current = next((q for q in questions if q.id == session.current_question_id), None)
@@ -102,6 +117,8 @@ async def handle_text(db: Database, llm: LLM, session: Session, text: str, via: 
         result = TurnResult(messages=[texts.SURVEY_CLOSED_MIDWAY])
         await _log_bot(db, session, result)
         return result
+    if needs_name(survey, session):
+        return await _handle_name(db, session, text)
     if brain.classify_command(text) == "undo":  # «назад»: Python only, no LLM
         return await undo(db, session)
     questions = await db.get_questions(session.survey_id)
@@ -184,6 +201,25 @@ async def question_progress(db: Database, survey_id: int) -> Progress:
 
 
 # ---------- internals ----------
+async def _handle_name(db: Database, session: Session, text: str) -> TurnResult:
+    """Reply to «Ім'я та прізвище». Python only: the name is never sent to the LLM."""
+    command = brain.classify_command(text)
+    if command == "stop":
+        result = brain.process_stop()
+    elif command is not None:  # «пропустити» / «назад»: the name cannot be skipped
+        result = TurnResult(messages=[texts.NAME_REQUIRED])
+    elif (name := names.parse_full_name(text)) is None:
+        result = TurnResult(messages=[texts.NAME_INVALID])
+    else:
+        questions = await db.get_questions(session.survey_id)
+        result = brain.start(questions, await db.get_answers(session.id))
+        result.messages.insert(0, texts.NAME_SAVED.format(name=name))
+        result.session_updates["full_name"] = name
+        log.info("session #%d: name received", session.id)  # the name itself is not logged
+    await _apply(db, session, result)
+    return result
+
+
 def _undo_snapshot(session: Session, answers: list, result: TurnResult) -> dict | None:
     """State before this turn, for the answers it changes. None if the turn changes no answers."""
     touched = {u.question_id for u in result.answer_updates}
