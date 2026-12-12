@@ -190,7 +190,8 @@ class RespondentCog(commands.Cog):
             session = await db.get_session_by_id(session.id)  # fresh state after waiting for the lock
             if session.status != "in_progress":
                 return
-            result = await interview.handle_text(db, session, text)
+            async with message.channel.typing():  # "бот друкує…" while Gemini thinks
+                result = await interview.handle_text(db, self.bot.llm, session, text)
             total = await interview.question_total(db, session.survey_id)
             await send_turn(message.channel, session, result, total)
 

@@ -1,21 +1,65 @@
-"""Brain (pure state machine) — step 4 basics. Step 5 adds the tricky LLM cases here."""
+"""Brain (pure state machine): fast path, single LLM call, Scenario 1 and Scenario 3."""
 import pytest
 
 import brain
+import texts
+from mock_llm import MockLLM
 from models import Answer, Question, Session
+from schemas import ClashResolution, Contradiction, ExtractedAnswer, ReplyAnalysis
 
-Q = [Question(i, 1, i, f"Питання {i}?", "g", "c", "open", 2) for i in (1, 2, 3)]
+Q = [
+    Question(1, 1, 1, "Як часто ви обідаєте в їдальні?", "частота", "Названо частоту", "open", 2),
+    Question(2, 1, 2, "Скільки хвилин стоїте в черзі?", "час", "Є число або діапазон хвилин", "number", 2),
+    Question(3, 1, 3, "Що заважає найбільше?", "проблема", "Названо конкретну причину", "open", 2),
+]
 
 
-def answers(**statuses):
-    return [Answer(i, 1, q.id, None, statuses.get(f"q{q.id}", "unanswered"), 0, 0, None, "") for i, q in
-            enumerate(Q, 1)]
+def answers(**state):
+    """answers(q1=("full", 0)) -> list of Answer rows; default unanswered."""
+    out = []
+    for q in Q:
+        status, follow = state.get(f"q{q.id}", ("unanswered", 0))
+        out.append(Answer(q.id, 1, q.id, None, status, follow, 0, None, ""))
+    return out
 
 
 def session(current):
-    return Session(1, 1, 42, "u", 5, "dm", "in_progress", current, 0, None, "", "")
+    return Session(1, 1, 42, "u", 5, "thread", "in_progress", current, 0, None, "", "")
 
 
+class CountingLLM(MockLLM):
+    """MockLLM that counts analyze_reply calls."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def analyze_reply(self, *args, **kwargs):
+        self.calls += 1
+        return await super().analyze_reply(*args, **kwargs)
+
+
+def analysis(*extracted):
+    return ReplyAnalysis(
+        reasoning="test", is_clarification_question=False, clarification_reply=None, rephrased_question=None,
+        admin_note=None, extracted_answers=list(extracted),
+        contradiction=Contradiction(has_contradiction=False, conflicting_question_id=None, previous_phrase=None,
+                                    new_phrase=None, clarification_question=None),
+        clash_resolution=ClashResolution(resolved=False, updated_answers=[]))
+
+
+class FixedLLM(MockLLM):
+    def __init__(self, result):
+        self.result = result
+
+    async def analyze_reply(self, *a, **kw):
+        return self.result
+
+
+def update_for(result, qid):
+    return next(u.changes for u in result.answer_updates if u.question_id == qid)
+
+
+# ---------- fast path ----------
 @pytest.mark.parametrize("text,expected", [
     ("стоп", "stop"), ("Стоп!", "stop"), ("  STOP ", "stop"),
     ("пропустити", "skip"), ("Пропусти.", "skip"), ("skip", "skip"),
@@ -25,28 +69,104 @@ def test_fast_path_commands(text, expected):
     assert brain.classify_command(text) == expected
 
 
-def test_start_asks_first_open_question():
-    r = brain.start(Q, answers(q1="full"))
-    assert r.next_question.id == 2 and r.session_updates["current_question_id"] == 2
+async def test_stop_and_skip_never_call_llm():
+    llm = CountingLLM()
+    r = await brain.process_user_turn(None, Q, session(2), answers(q1=("full", 0)), "стоп", llm)
+    assert r.session_updates == {"status": "stopped"}
+    r = await brain.process_user_turn(None, Q, session(2), answers(q1=("full", 0)), "пропустити", llm)
+    assert update_for(r, 2) == {"status": "skipped"} and r.next_question.id == 3
+    assert llm.calls == 0
 
 
-async def test_answer_saved_and_next_question():
-    r = await brain.process_user_turn(None, Q, session(1), answers(), "Щодня")
-    assert r.answer_updates[0].question_id == 1
-    assert r.answer_updates[0].changes["status"] == "full"
-    assert r.next_question.id == 2
+async def test_exactly_one_llm_call_per_message():
+    llm = CountingLLM()
+    await brain.process_user_turn(None, Q, session(1), answers(), "Ходжу щодня, стою хвилин 15", llm)
+    assert llm.calls == 1
+
+
+# ---------- complete answers ----------
+async def test_complete_answer_saved_and_next_question():
+    r = await brain.process_user_turn(None, Q, session(1), answers(), "Ходжу майже щодня", MockLLM())
+    assert update_for(r, 1)["status"] == "full" and r.next_question.id == 2
+
+
+@pytest.mark.parametrize("text", ["Ну типу коротше 10 хвилин", "ееее хвилин 20", "ну 15"])
+async def test_filler_words_do_not_make_answer_incomplete(text):
+    r = await brain.process_user_turn(None, Q, session(2), answers(q1=("full", 0)), text, MockLLM())
+    assert update_for(r, 2)["status"] == "full"
+    assert "ну" not in update_for(r, 2)["answer_text"].split()
 
 
 async def test_last_answer_completes_session():
-    r = await brain.process_user_turn(None, Q, session(3), answers(q1="full", q2="skipped"), "Черга")
+    r = await brain.process_user_turn(None, Q, session(3), answers(q1=("full", 0), q2=("skipped", 0)),
+                                      "Працює лише одна каса", MockLLM())
     assert r.finished and r.session_updates["status"] == "completed"
 
 
-async def test_stop_word_does_not_save_answer():
-    r = await brain.process_user_turn(None, Q, session(2), answers(q1="full"), "стоп")
-    assert r.answer_updates == [] and r.session_updates == {"status": "stopped"}
+# ---------- Scenario 1: incomplete -> max 2 follow-ups ----------
+async def test_incomplete_answer_gets_followup_and_stays():
+    r = await brain.process_user_turn(None, Q, session(2), answers(q1=("full", 0)), "довго", MockLLM())
+    ch = update_for(r, 2)
+    assert ch["status"] == "partial" and ch["followup_count"] == 1
+    assert r.next_question is None and "скільки" in r.messages[-1].lower()
+    assert "status" not in r.session_updates  # still on the same question
 
 
-async def test_skip_word_marks_skipped():
-    r = await brain.process_user_turn(None, Q, session(2), answers(q1="full"), "пропустити")
-    assert r.answer_updates[0].changes == {"status": "skipped"} and r.next_question.id == 3
+async def test_second_followup_is_allowed():
+    r = await brain.process_user_turn(None, Q, session(2), answers(q1=("full", 0), q2=("partial", 1)),
+                                      "дуже довго", MockLLM())
+    assert update_for(r, 2)["followup_count"] == 2 and r.next_question is None
+
+
+async def test_after_two_followups_we_move_on():
+    r = await brain.process_user_turn(None, Q, session(2), answers(q1=("full", 0), q2=("partial", 2)),
+                                      "не пам'ятаю точно, довго", MockLLM())
+    ch = update_for(r, 2)
+    assert ch["status"] == "partial" and "followup_count" not in ch
+    assert texts.PARTIAL_MOVE_ON in r.messages and r.next_question.id == 3
+
+
+def test_exhausted_partial_is_not_asked_again():
+    nxt = brain.next_open_question(Q, answers(q1=("full", 0), q2=("partial", 2)))
+    assert nxt.id == 3
+
+
+def test_partial_with_followups_left_is_still_open():
+    nxt = brain.next_open_question(Q, answers(q1=("full", 0), q2=("partial", 1)))
+    assert nxt.id == 2
+
+
+# ---------- Scenario 3: several answers at once ----------
+async def test_slot_filling_skips_already_answered_question():
+    r = await brain.process_user_turn(None, Q, session(1), answers(), "Ходжу щодня, стою хвилин 15", MockLLM())
+    assert update_for(r, 1)["status"] == "full"
+    q2 = update_for(r, 2)
+    assert q2["status"] == "full" and q2["source"] == "slot_fill" and "15" in q2["answer_text"]
+    assert any("питання 2" in m for m in r.messages)  # respondent is told it will be skipped
+    assert r.next_question.id == 3
+
+
+async def test_slot_filling_never_overwrites_finished_answer():
+    llm = FixedLLM(analysis(
+        ExtractedAnswer(question_id=3, extracted_text="черга", is_complete=True, missing_info_hint=None,
+                        followup_question=None),
+        ExtractedAnswer(question_id=1, extracted_text="рідко", is_complete=True, missing_info_hint=None,
+                        followup_question=None)))
+    r = await brain.process_user_turn(None, Q, session(3), answers(q1=("full", 0), q2=("full", 0)), "x", llm)
+    assert [u.question_id for u in r.answer_updates] == [3]
+
+
+async def test_unknown_question_id_is_ignored():
+    llm = FixedLLM(analysis(
+        ExtractedAnswer(question_id=99, extracted_text="?", is_complete=True, missing_info_hint=None,
+                        followup_question=None),
+        ExtractedAnswer(question_id=1, extracted_text="щодня", is_complete=True, missing_info_hint=None,
+                        followup_question=None)))
+    r = await brain.process_user_turn(None, Q, session(1), answers(), "щодня", llm)
+    assert [u.question_id for u in r.answer_updates] == [1]
+
+
+# ---------- resilience ----------
+async def test_failed_analysis_changes_nothing():
+    r = await brain.process_user_turn(None, Q, session(1), answers(), "щось", FixedLLM(None))
+    assert r.answer_updates == [] and r.session_updates == {} and r.messages == [texts.UNCERTAIN]

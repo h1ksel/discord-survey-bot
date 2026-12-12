@@ -27,3 +27,25 @@ async def test_live_generate_survey():
     assert not draft.needs_clarification
     for i, q in enumerate(draft.questions, 1):
         print(f"{i}. [{q.q_type}] {q.text}\n   goal: {q.goal}\n   criteria: {q.completion_criteria}")
+
+
+async def test_live_analyze_reply_incomplete_and_slot_filling():
+    from models import Question
+
+    g = GeminiLLM(os.environ["GEMINI_API_KEY"], os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    qs = [
+        Question(1, 1, 1, "Як часто ви обідаєте в їдальні?", "частота", "Названо частоту", "open", 2),
+        Question(2, 1, 2, "Скільки хвилин ви стоїте в черзі?", "час", "Є число або діапазон хвилин", "number", 2),
+        Question(3, 1, 3, "Що заважає найбільше?", "проблема", "Названо конкретну причину", "open", 2),
+    ]
+    # Scenario 3: fillers + two answers in one message
+    a = await g.analyze_reply(qs, 1, [], "Ну типу коротше майже щодня, і стою десь хвилин 15", None)
+    print("\nslot filling:", a.model_dump_json(indent=1))
+    by_q = {e.question_id: e for e in a.extracted_answers}
+    assert by_q[1].is_complete and by_q[2].is_complete
+
+    # Scenario 1: vague answer to a 'number' question
+    a = await g.analyze_reply(qs, 2, [], "ну довго, капець", None)
+    print("\nincomplete:", a.model_dump_json(indent=1))
+    cur = next(e for e in a.extracted_answers if e.question_id == 2)
+    assert not cur.is_complete and cur.followup_question

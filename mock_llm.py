@@ -9,8 +9,9 @@ import logging
 import re
 
 from llm import EditResult
-from models import NewQuestion, Question
-from schemas import QuestionDraft, SurveyDraft
+from models import Answer, NewQuestion, Question
+from schemas import (ClashResolution, Contradiction, ExtractedAnswer, QuestionDraft, ReplyAnalysis,
+                     SurveyDraft)
 
 log = logging.getLogger(__name__)
 
@@ -64,6 +65,66 @@ class MockLLM:
         q.text = f"{q.text.rstrip('?')} (уточнено: {admin_instruction.strip()})?"
         log.info("[mock] edit_survey_draft: edited Q%d", target)
         return EditResult(merged, [f"Питання {target}: змінено за вашою вказівкою."])
+
+
+    async def analyze_reply(self, questions: list[Question], current_question_id: int,
+                            answers: list[Answer], user_message: str,
+                            pending_clash: dict | None) -> ReplyAnalysis:
+        """Keyword heuristics that imitate Gemini well enough for offline tests.
+
+        - filler words are removed before judging completeness;
+        - 'number' questions are complete only with a digit;
+        - 'open' questions are complete with >= 2 meaningful words (or an explicit "не знаю");
+        - "N хв" inside an answer to another question also fills the first 'number' question (slot filling).
+        """
+        current = next(q for q in questions if q.id == current_question_id)
+        clean = strip_fillers(user_message)
+        extracted = [_judge(current, clean)]
+
+        minutes = re.search(r"\d+\s*хв\w*|хв\w*\s*\d+", clean)  # "15 хвилин" or "хвилин 15"
+        if minutes and current.q_type != "number":
+            done = {a.question_id for a in answers if a.status in ("full", "skipped")}
+            target = next((q for q in questions if q.q_type == "number" and q.id not in done), None)
+            if target:
+                extracted.append(ExtractedAnswer(question_id=target.id, extracted_text=minutes.group(0),
+                                                 is_complete=True, missing_info_hint=None, followup_question=None))
+        log.info("[mock] analyze_reply: %s", [(e.question_id, e.is_complete) for e in extracted])
+        return ReplyAnalysis(
+            reasoning="mock heuristics", is_clarification_question=False, clarification_reply=None,
+            rephrased_question=None, admin_note=None, extracted_answers=extracted,
+            contradiction=Contradiction(has_contradiction=False, conflicting_question_id=None,
+                                        previous_phrase=None, new_phrase=None, clarification_question=None),
+            clash_resolution=ClashResolution(resolved=False, updated_answers=[]),
+        )
+
+
+FILLERS = ["коротше", "чесно кажучи", "як би", "типу", "ну", "ееее", "еее", "ее", "ммм", "якось"]
+DONT_KNOW = ("не знаю", "важко сказати", "немає думки")
+
+
+def strip_fillers(text: str) -> str:
+    out = " " + text.lower() + " "
+    for f in FILLERS:
+        out = re.sub(rf"(?<![\w']){re.escape(f)}(?![\w'])", " ", out)
+    return re.sub(r"[\s,]+", " ", out).strip(" ,.")
+
+
+def _judge(q: Question, clean: str) -> ExtractedAnswer:
+    if any(d in clean for d in DONT_KNOW):
+        complete = True
+    elif q.q_type in ("number", "scale"):
+        complete = bool(re.search(r"\d", clean))
+    elif q.q_type == "yes_no":
+        complete = bool(re.search(r"\b(так|ні|ага|ніт|yes|no)\b", clean))
+    else:
+        complete = len(re.findall(r"[\w']{2,}", clean)) >= 2
+    hint = None if complete else "no concrete value"
+    follow = None
+    if not complete:
+        follow = ("Зрозумів. А якщо приблизно числом — скільки саме?" if q.q_type in ("number", "scale")
+                  else "Можете, будь ласка, трохи детальніше?")
+    return ExtractedAnswer(question_id=q.id, extracted_text=clean, is_complete=complete,
+                           missing_info_hint=hint, followup_question=follow)
 
 
 def _find_target(instruction: str, n: int) -> int | None:

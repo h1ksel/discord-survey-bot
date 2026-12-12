@@ -4,16 +4,25 @@ Input: the current state (survey, questions, session, answers) + the user's text
 Output: a TurnResult describing what to save and what to say. The caller
 (interview.py) applies it to the DB; the cog sends the messages.
 
-Step 4 version: every text answer is saved as 'full'. Step 5 adds the single
-LLM call and the 4 tricky cases on top of this same structure.
+Per message: fast path (стоп/пропустити) without LLM, otherwise exactly ONE
+llm.analyze_reply() call. Gemini only *describes* the message; the deterministic
+rules below (caps, statuses, what to ask next) are decided here in Python.
+
+Implemented: Scenario 1 (incomplete answer -> follow-ups, max 2) and
+Scenario 3 (several answers at once -> slot filling). Scenarios 2 and 4 come in step 5b.
 """
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 
 import texts
+from llm import LLM, LLMRateLimited
 from models import Answer, Question, Session, Survey
+from schemas import ExtractedAnswer
+
+log = logging.getLogger(__name__)
 
 # Fast-path commands handled without any LLM call (normalized, lowercase).
 STOP_WORDS = {"стоп", "stop", "зупинись", "зупинити", "досить"}
@@ -48,12 +57,19 @@ def classify_command(text: str) -> str | None:
     return None
 
 
+def is_done(q: Question, a: Answer | None) -> bool:
+    """Answered, skipped, or partial with all follow-ups used (we stop interrogating)."""
+    if a is None:
+        return False
+    return a.status in DONE_STATUSES or (a.status == "partial" and a.followup_count >= q.max_followups)
+
+
 def next_open_question(questions: list[Question], answers: list[Answer],
                        exclude: set[int] = frozenset()) -> Question | None:
-    """First question (by order) that is not answered or skipped yet."""
-    status = {a.question_id: a.status for a in answers}
+    """First question (by order) that still needs an answer."""
+    by_q = {a.question_id: a for a in answers}
     for q in sorted(questions, key=lambda q: q.order_index):
-        if q.id not in exclude and status.get(q.id, "unanswered") not in DONE_STATUSES:
+        if q.id not in exclude and not is_done(q, by_q.get(q.id)):
             return q
     return None
 
@@ -101,7 +117,7 @@ def process_stop() -> TurnResult:
 
 
 async def process_user_turn(survey: Survey, questions: list[Question], session: Session,
-                            answers: list[Answer], text: str) -> TurnResult:
+                            answers: list[Answer], text: str, llm: LLM) -> TurnResult:
     """Handle one respondent message (already transcribed if it was voice)."""
     command = classify_command(text)
     if command == "stop":
@@ -110,10 +126,70 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
         return process_skip(questions, session, answers)
 
     cur = _current(questions, session)
-    if cur is None:  # defensive: state lost -> just continue from the first open question
+    if cur is None:  # defensive: state lost -> continue from the first open question
         return start(questions, answers)
 
+    # ---- the ONE LLM call for this message ----
+    try:
+        analysis = await llm.analyze_reply(questions, cur.id, answers, text, session.pending_clash)
+    except LLMRateLimited:
+        return TurnResult(messages=[texts.LLM_BUSY])
+    if analysis is None:  # invalid JSON twice -> "uncertain": change nothing, ask to rephrase
+        log.warning("session #%d: analysis failed -> uncertain", session.id)
+        return TurnResult(messages=[texts.UNCERTAIN])
+
+    q_by_id = {q.id: q for q in questions}
+    a_by_id = {a.question_id: a for a in answers}
     result = TurnResult()
-    result.answer_updates.append(AnswerUpdate(cur.id, {"answer_text": text.strip(), "status": "full",
-                                                       "source": "direct"}))
-    return _advance(result, questions, answers, {cur.id})
+    closed: set[int] = set()  # questions completed by this message
+
+    # ---- Scenario 3: slot filling for OTHER questions mentioned in passing ----
+    extracted_cur: ExtractedAnswer | None = None
+    for ex in analysis.extracted_answers:
+        if ex.question_id not in q_by_id:
+            log.warning("session #%d: model returned unknown question_id=%s, ignored", session.id, ex.question_id)
+            continue
+        if ex.question_id == cur.id:
+            extracted_cur = ex
+            continue
+        other = a_by_id.get(ex.question_id)
+        if other and other.status in DONE_STATUSES:
+            continue  # never overwrite a finished answer silently (contradictions: step 5b)
+        status = "full" if ex.is_complete else "partial"
+        result.answer_updates.append(AnswerUpdate(ex.question_id, {
+            "answer_text": ex.extracted_text, "status": status, "source": "slot_fill"}))
+        if ex.is_complete:
+            closed.add(ex.question_id)
+            q = q_by_id[ex.question_id]
+            result.messages.append(texts.SLOT_FILLED.format(n=q.order_index, text=q.text))
+        log.info("session #%d: slot-filled Q%d (%s)", session.id, q_by_id[ex.question_id].order_index, status)
+
+    # ---- Scenario 1: is the CURRENT question answered completely? ----
+    cur_answer = a_by_id.get(cur.id)
+    used = cur_answer.followup_count if cur_answer else 0
+    if extracted_cur is not None and extracted_cur.is_complete:
+        result.answer_updates.append(AnswerUpdate(cur.id, {
+            "answer_text": extracted_cur.extracted_text, "status": "full", "source": "direct"}))
+        closed.add(cur.id)
+        log.info("session #%d: Q%d complete", session.id, cur.order_index)
+    else:
+        answer_text = extracted_cur.extracted_text if extracted_cur else text.strip()
+        hint = extracted_cur.missing_info_hint if extracted_cur else "no answer to the current question"
+        if used < cur.max_followups:
+            result.answer_updates.append(AnswerUpdate(cur.id, {
+                "answer_text": answer_text, "status": "partial", "followup_count": used + 1, "source": "direct"}))
+            followup = (extracted_cur.followup_question if extracted_cur and extracted_cur.followup_question
+                        else texts.FOLLOWUP_FALLBACK.format(question=cur.text))
+            result.messages.append(followup)
+            log.info("session #%d: Q%d incomplete (%s) -> follow-up %d/%d",
+                     session.id, cur.order_index, hint, used + 1, cur.max_followups)
+            # Stay on the same question; the follow-up text itself is the prompt.
+            return result
+        result.answer_updates.append(AnswerUpdate(cur.id, {
+            "answer_text": answer_text, "status": "partial", "source": "direct"}))
+        result.messages.append(texts.PARTIAL_MOVE_ON)
+        closed.add(cur.id)
+        log.info("session #%d: Q%d still incomplete after %d follow-ups -> move on",
+                 session.id, cur.order_index, used)
+
+    return _advance(result, questions, answers, closed)
