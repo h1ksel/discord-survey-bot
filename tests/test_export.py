@@ -36,7 +36,11 @@ async def test_anonymous_export_has_no_names_or_ids(db, active_survey):
     assert rows[0][3] == "Питання 1: Як часто ви ходите в їдальню?"
     assert [r[0] for r in rows[1:]] == ["Респондент #1", "Респондент #2"]
     assert rows[1][1] == "завершено" and rows[2][1] == "зупинено"
-    assert rows[2][4] == "пропущено" and rows[2][6] == "без відповіді"
+    assert rows[1][3] == "ходжу щодня: повна відповідь"
+    assert rows[2][3] == "—: пропущено" and rows[2][4] == "—: без відповіді"
+    assert len(rows[0]) == 3 + 3                                    # one column per question
+    assert all(cell for row in rows for cell in row)                # no empty cells
+    assert ";;" not in data.decode("utf-8-sig")
 
 
 async def test_non_anonymous_export_has_names_and_ids(db, active_survey):
