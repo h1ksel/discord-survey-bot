@@ -42,6 +42,7 @@ class Survey(_FromRow):
     public_message_id: int | None
     created_at: str
     closed_at: str | None
+    intro: str | None = None  # respondent-facing topic description
 
     def __post_init__(self) -> None:
         self.is_anonymous = bool(self.is_anonymous)  # sqlite stores 0/1

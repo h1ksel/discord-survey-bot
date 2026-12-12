@@ -32,6 +32,7 @@ class SurveyDraft(BaseModel):
     detected_audience: Optional[str]
     detected_decision_goal: Optional[str]
     title: Optional[str]
+    intro: Optional[str]  # 1-2 sentences for respondents: what the survey is about and why
     questions: list[QuestionDraft]
     cleanup_notes: list[str]  # what was fixed in the admin's own list
 
@@ -45,6 +46,8 @@ class SurveyDraft(BaseModel):
                 raise ValueError(f"expected {MIN_QUESTIONS}-{MAX_QUESTIONS} questions, got {len(self.questions)}")
             if not self.title:
                 raise ValueError("title is required when questions are generated")
+            if not self.intro:
+                raise ValueError("intro is required when questions are generated")
         return self
 
 

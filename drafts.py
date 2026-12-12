@@ -127,7 +127,7 @@ async def _generate_into(db: Database, llm: LLM, survey: Survey) -> DraftOutcome
     new_questions = [NewQuestion(q.text, q.goal, q.completion_criteria, q.q_type) for q in draft.questions]
     questions = await db.replace_questions(survey.id, new_questions)
     await db.update_survey(
-        survey.id, title=draft.title or survey.title, version=version,
+        survey.id, title=draft.title or survey.title, intro=draft.intro, version=version,
         audience=survey.audience or draft.detected_audience,
         decision_goal=survey.decision_goal or draft.detected_decision_goal,
     )

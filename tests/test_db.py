@@ -98,3 +98,22 @@ async def test_data_survives_restart(tmp_path):
     assert answers[0].answer_text == "Щодня" and answers[0].status == "full"
     assert (await db.get_active_session_in_channel(5)).id == restored.id
     await db.close()
+
+
+async def test_migration_adds_intro_to_old_db(tmp_path):
+    import aiosqlite
+    path = str(tmp_path / "old.db")
+    async with aiosqlite.connect(path) as conn:  # a DB created before 'intro' existed
+        await conn.execute("CREATE TABLE surveys (id INTEGER PRIMARY KEY, title TEXT NOT NULL, "
+                           "raw_material TEXT NOT NULL, audience TEXT, decision_goal TEXT, "
+                           "is_anonymous INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'draft', "
+                           "version INTEGER NOT NULL DEFAULT 1, created_by INTEGER NOT NULL, "
+                           "guild_id INTEGER NOT NULL, admin_channel_id INTEGER, draft_message_id INTEGER, "
+                           "public_channel_id INTEGER, public_message_id INTEGER, "
+                           "created_at TEXT NOT NULL DEFAULT (datetime('now')), closed_at TEXT)")
+        await conn.commit()
+    db = await Database.open(path)
+    s = await db.create_survey(title="t", raw_material="m", created_by=1, guild_id=1)
+    await db.update_survey(s.id, intro="Про чергу")
+    assert (await db.get_survey(s.id)).intro == "Про чергу"
+    await db.close()

@@ -5,6 +5,7 @@ Code never contains Ukrainian literals: it imports constants from this module.
 
 # --- /ping ---
 PING_DESCRIPTION = "Перевірити, чи бот на зв'язку"
+DEFAULT_INTRO = "Допоможіть нам ухвалити краще рішення — поділіться своєю думкою."
 PING_REPLY = "Я на зв'язку ✅ Затримка: {latency_ms} мс"
 
 # --- permissions / generic errors ---
@@ -44,6 +45,7 @@ CLARIFY_LABEL = "Ваша відповідь"
 
 # --- draft embed ---
 DRAFT_TITLE = "📝 Чернетка: {title} (v{version})"
+DRAFT_INTRO = "*Опис для респондентів:* {intro}\n\n"
 DRAFT_META = "Анонімне: **{anon}** · Канал публікації: {channel}\nПеревірте питання та оберіть дію нижче."
 YES = "так"
 NO = "ні"
@@ -65,7 +67,7 @@ DRAFT_PUBLISHED_TITLE = "✅ Опубліковано: {title} (v{version})"
 PUBLISHED_CONFIRM = "Опитування опубліковано в {channel} ✅"
 PUBLIC_TITLE = "📋 {title}"
 PUBLIC_DESCRIPTION = (
-    "Допоможіть нам ухвалити краще рішення — поділіться своєю думкою.\n\n"
+    "{intro}\n\n"
     "• Питань: **{count}**, це приблизно **{minutes} хв**\n"
     "• {anon_line}\n"
     "• Відповідати можна текстом або голосовим повідомленням\n\n"
@@ -101,7 +103,7 @@ EDIT_PLACEHOLDER = "Наприклад: друге питання конкрет
 # --- interview ---
 QUESTION_PROMPT = "**Питання {n} з {total}.** {text}"
 ONBOARDING = (
-    "Вітаю! 👋 Це опитування **«{title}»**.\n\n"
+    "Вітаю! 👋 Це опитування **«{title}»**.\n{intro}\n\n"
     "• Питань: **{count}**, займе приблизно **{minutes} хв**.\n"
     "• {anon_line}\n"
     "• Відповідати можна **текстом** або **голосовим повідомленням**.\n"

@@ -32,7 +32,7 @@ def build_draft_embed(survey: Survey, questions: list[Question], notes: list[str
     channel = f"<#{survey.public_channel_id}>" if survey.public_channel_id else texts.NO_CHANNEL
     embed = discord.Embed(
         title=_clip(texts.DRAFT_TITLE.format(title=survey.title, version=survey.version), 256),
-        description=texts.DRAFT_META.format(anon=texts.YES if survey.is_anonymous else texts.NO,
+        description=(texts.DRAFT_INTRO.format(intro=survey.intro) if survey.intro else "") + texts.DRAFT_META.format(anon=texts.YES if survey.is_anonymous else texts.NO,
                                             channel=channel),
         color=EMBED_COLOR,
     )

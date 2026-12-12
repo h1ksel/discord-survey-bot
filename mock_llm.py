@@ -28,14 +28,16 @@ class MockLLM:
             return SurveyDraft(
                 needs_clarification=True,
                 clarification_questions=["Хто відповідатиме на опитування і яке рішення ви хочете ухвалити?"],
-                detected_audience=None, detected_decision_goal=None, title=None,
+                detected_audience=None, detected_decision_goal=None, title=None, intro=None,
                 questions=[], cleanup_notes=[],
             )
         log.info("[mock] generate_survey: returning 5 template questions")
+        topic = " ".join(material.split())[:80]
         return SurveyDraft(
             needs_clarification=False, clarification_questions=[],
             detected_audience=audience, detected_decision_goal=decision_goal,
-            title="Тестове опитування",
+            title=f"[MOCK] {topic[:50]}",
+            intro=f"Тестовий режим без ШІ (MOCK_LLM=1). Тема від адміністратора: «{topic}…»",
             questions=[
                 QuestionDraft(text="Як часто ви з цим стикаєтеся?", goal="частота",
                               completion_criteria="Названо частоту (щодня, раз на тиждень тощо)", q_type="open"),

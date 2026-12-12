@@ -47,7 +47,7 @@ async def check_entry(db: Database, survey_id: int, user_id: int) -> Entry:
 def onboarding_text(survey: Survey, question_count: int, in_thread: bool) -> str:
     minutes = max(2, round(question_count * MINUTES_PER_QUESTION))
     text = texts.ONBOARDING.format(
-        title=survey.title, count=question_count, minutes=minutes,
+        title=survey.title, intro=survey.intro or texts.DEFAULT_INTRO, count=question_count, minutes=minutes,
         anon_line=texts.ONBOARDING_ANON if survey.is_anonymous else texts.ONBOARDING_NOT_ANON)
     return f"{texts.THREAD_NOTICE}\n\n{text}" if in_thread else text
 

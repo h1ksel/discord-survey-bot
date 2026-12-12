@@ -13,7 +13,7 @@ from schemas import DraftEdit, SurveyDraft
 GOOD_DRAFT = {
     "needs_clarification": False, "clarification_questions": [],
     "detected_audience": "студенти", "detected_decision_goal": "графік їдальні",
-    "title": "Їдальня", "cleanup_notes": [],
+    "title": "Їдальня", "intro": "Хочемо скоротити чергу.", "cleanup_notes": [],
     "questions": [
         {"text": f"Питання {i}?", "goal": "g", "completion_criteria": "c", "q_type": "open"}
         for i in range(1, 6)
