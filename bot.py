@@ -16,7 +16,7 @@ from views.public_view import TakeSurveyButton
 
 log = logging.getLogger(__name__)
 
-COGS = ["cogs.admin", "cogs.respondent"]
+COGS = ["cogs.admin", "cogs.respondent", "cogs.setup"]
 
 
 def build_intents() -> discord.Intents:
@@ -40,11 +40,13 @@ class SurveyBot(commands.Bot):
         self.config = config
         self.db: Database | None = None  # opened in setup_hook
         self.llm: LLM = create_llm(config)  # Gemini or offline mock
+        self.organizer_roles: dict[int, int] = {}  # guild_id -> role from /setup (cached for is_admin)
 
     async def setup_hook(self) -> None:
         """Runs once before connecting: open DB, load cogs, register slash commands."""
         self.db = await Database.open(self.config.db_path)
         log.info("Database ready: %s", self.config.db_path)
+        self.organizer_roles = await self.db.organizer_roles()
 
         # Persistent buttons: rebuilt from custom_id after every restart.
         self.add_dynamic_items(DraftButton, ClarifyButton, TakeSurveyButton, InterviewButton)
