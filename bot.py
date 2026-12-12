@@ -27,10 +27,16 @@ def build_intents() -> discord.Intents:
     return intents
 
 
+SAFE_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True, replied_user=False)
+
+
 class SurveyBot(commands.Bot):
     def __init__(self, config: Config) -> None:
         # No text prefix commands: we only use slash commands.
-        super().__init__(command_prefix=commands.when_mentioned, intents=build_intents())
+        # Bot messages quote respondents («Я почув: …», contradiction questions): a typed "@everyone"
+        # must never turn into a real mass ping. Only direct user mentions are allowed.
+        super().__init__(command_prefix=commands.when_mentioned, intents=build_intents(),
+                         allowed_mentions=SAFE_MENTIONS)
         self.config = config
         self.db: Database | None = None  # opened in setup_hook
         self.llm: LLM = create_llm(config)  # Gemini or offline mock
