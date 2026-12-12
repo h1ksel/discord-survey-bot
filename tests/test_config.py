@@ -18,3 +18,8 @@ def test_admin_ids_are_parsed():
 def test_garbage_id_is_reported():
     with pytest.raises(ConfigError, match="ADMIN_ROLE_ID"):
         load_config({"DISCORD_TOKEN": "x", "ADMIN_ROLE_ID": "abc"})
+
+
+def test_bad_log_level_is_reported():
+    with pytest.raises(ConfigError, match="LOG_LEVEL"):
+        load_config({"DISCORD_TOKEN": "x", "LOG_LEVEL": "verbose"})

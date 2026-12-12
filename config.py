@@ -13,6 +13,8 @@ from dotenv import load_dotenv
 MAX_FOLLOWUPS = 2
 MAX_REPHRASES = 2
 
+LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
 
 class ConfigError(Exception):
     """Raised when a required setting is missing or malformed."""
@@ -63,6 +65,10 @@ def load_config(env: dict[str, str] | None = None) -> Config:
     if not token:
         raise ConfigError("DISCORD_TOKEN is missing. Copy .env.example to .env and fill it in.")
 
+    log_level = (env.get("LOG_LEVEL") or "INFO").strip().upper()
+    if log_level not in LOG_LEVELS:
+        raise ConfigError(f"LOG_LEVEL must be one of {sorted(LOG_LEVELS)}, got: {log_level!r}")
+
     return Config(
         discord_token=token,
         admin_role_id=_parse_int("ADMIN_ROLE_ID", env.get("ADMIN_ROLE_ID")),
@@ -72,5 +78,5 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         gemini_model=(env.get("GEMINI_MODEL") or "gemini-2.5-flash").strip(),
         mock_llm=(env.get("MOCK_LLM") or "1").strip() == "1",
         db_path=(env.get("DB_PATH") or "survey.db").strip(),
-        log_level=(env.get("LOG_LEVEL") or "INFO").strip().upper(),
+        log_level=log_level,
     )
