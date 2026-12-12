@@ -6,7 +6,10 @@ from openpyxl import load_workbook
 
 import export
 import interview
+import json
+
 import texts
+from llm import LLMUnavailable
 from mock_llm import MockLLM
 
 LLM = MockLLM()
@@ -83,7 +86,7 @@ def _all_values(wb) -> list[str]:
 async def test_xlsx_layout_and_status_colours(db, active_survey):
     await _fill(db, active_survey)
     wb = _book((await export.build_export(db, active_survey)).xlsx)
-    assert wb.sheetnames == [texts.XLSX_SHEET_ANSWERS, texts.XLSX_SHEET_QUESTIONS]
+    assert wb.sheetnames == [texts.XLSX_SHEET_SUMMARY, texts.XLSX_SHEET_ANSWERS, texts.XLSX_SHEET_QUESTIONS]
     ws = wb[texts.XLSX_SHEET_ANSWERS]
     assert [c.value for c in ws[1]][3:] == ["П1", "П2", "П3"]
     assert ws.freeze_panes == "B2"
@@ -116,3 +119,47 @@ async def test_xlsx_non_anonymous_has_names(db, active_survey):
     await _fill(db, survey)
     ws = _book((await export.build_export(db, survey)).xlsx)[texts.XLSX_SHEET_ANSWERS]
     assert [ws["A2"].value, ws["B2"].value, ws["C2"].value] == ["Петро Шевченко", "Петро Секретний", "501"]
+
+
+class SpyLLM(MockLLM):
+    def __init__(self):
+        super().__init__()
+        self.payloads = []
+
+    async def summarize_question(self, payload):
+        self.payloads.append(payload)
+        return await super().summarize_question(payload)
+
+
+class DownLLM(MockLLM):
+    async def summarize_question(self, payload):
+        raise LLMUnavailable("503 after retries")
+
+
+async def test_xlsx_summary_sheet_with_ai(db, active_survey):
+    await db.update_survey(active_survey.id, is_anonymous=0)
+    survey = await db.get_survey(active_survey.id)
+    await _fill(db, survey)
+    spy = SpyLLM()
+    files = await export.build_export(db, survey, spy)
+    sent = json.dumps(spy.payloads, ensure_ascii=False)
+    for secret in ("Петро", "Олена", "501", "502"):
+        assert secret not in sent                                   # names never go to Gemini
+    ws = _book(files.xlsx)[texts.XLSX_SHEET_SUMMARY]
+    assert "ШІ" in ws["A1"].value and texts.XLSX_AI_UNAVAILABLE[:10] not in ws["A1"].value
+    assert [c.value for c in ws[2]] == [texts.XLSX_COL_NUM, texts.XLSX_COL_QUESTION, texts.XLSX_COL_ANSWERED,
+                                        texts.XLSX_COL_FINDINGS, texts.XLSX_COL_THEMES, texts.XLSX_COL_FACTS]
+    q1 = [c.value for c in ws[3]]
+    assert q1[0] == "П1" and q1[2] == "1 з 2"                       # counted by Python
+    assert q1[3].startswith("• [MOCK]")
+    assert q1[4] == "• Усі відповіді — 1 відп."                      # theme size = verified answer ids
+    assert len(spy.payloads) <= 3                                    # at most one call per question
+
+
+async def test_xlsx_summary_when_ai_is_down_still_exports(db, active_survey):
+    await _fill(db, active_survey)
+    files = await export.build_export(db, active_survey, DownLLM())
+    ws = _book(files.xlsx)[texts.XLSX_SHEET_SUMMARY]
+    assert ws["A1"].value == texts.XLSX_AI_UNAVAILABLE.format(title=active_survey.title)
+    assert texts.XLSX_COL_FINDINGS not in [c.value for c in ws[2]]
+    assert "ШІ" not in files.csv.decode("utf-8-sig")                 # CSV stays clean

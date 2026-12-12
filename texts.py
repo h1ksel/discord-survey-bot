@@ -218,11 +218,19 @@ EXPORT_DESCRIPTION = "Вивантажити всі відповіді опит�
 EXPORT_PARAM = "опитування"
 EXPORT_PARAM_DESC = "Яке опитування вивантажити"
 EXPORT_NO_DATA = 'Опитування **«{title}»** ще ніхто не почав.'
-EXPORT_READY = '📎 **«{title}»** — {count} респ. {anon_line}\n`.xlsx` — для перегляду (колір = статус), `.csv` — для обробки.'
+EXPORT_READY = "📎 **«{title}»** — {count} респ. {anon_line}\n`.xlsx` — короткий підсумок і всі відповіді (колір = статус), `.csv` — для обробки."
 EXPORT_ANON_LINE = 'Анонімне: без імен і Discord ID.'
 EXPORT_NOT_ANON_LINE = 'Не анонімне: з іменами та Discord ID.'
 XLSX_SHEET_ANSWERS = "Відповіді"
 XLSX_SHEET_QUESTIONS = "Питання"
+XLSX_SHEET_SUMMARY = "Підсумок"
+XLSX_COL_ANSWERED = "Відповіли"
+XLSX_COL_FINDINGS = "Головне (ШІ)"
+XLSX_COL_THEMES = "Основні відповіді"
+XLSX_COL_FACTS = "Цифри"
+XLSX_ANSWERED = "{n} з {total}"
+XLSX_SUMMARY_NOTE = "«{title}» · кількості й цифри пораховано програмою, висновки — ШІ з текстів відповідей."
+XLSX_AI_UNAVAILABLE = "«{title}» · ШІ-підсумок недоступний — нижче лише цифри, пораховані програмою."
 XLSX_Q_SHORT = "П{n}"
 XLSX_COL_NUM = "№"
 XLSX_COL_QUESTION = "Питання"
