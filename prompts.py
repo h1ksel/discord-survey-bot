@@ -73,7 +73,7 @@ pending_clash (or null), and the new message.
    ("а що мається на увазі?", "а оплата карткою буде?"). Then:
    - clarification_reply: a short polite Ukrainian reply. If it asks about operational details (prices,
      dates, payment, plans, decisions), you have NO information about them: say only that you will pass
-     the question to the organisers (e.g. "Гарне питання! Я передам його організаторам опитування.").
+     the question to the organisers (e.g. "Гарне питання — передам його організаторам.").
      Never claim that something is or is not decided, planned or possible. Never invent facts.
    - rephrased_question: the current question rephrased simpler, with a concrete example, SAME goal.
    - admin_note: the respondent's question/concern in one short Ukrainian sentence (or null).
@@ -107,7 +107,8 @@ pending_clash (or null), and the new message.
    corrected answer text(s) in updated_answers. If pending_clash is null: resolved=false, updated_answers=[].
 
 reasoning: 1-2 short English sentences explaining your decision (for developer logs only).
-All texts shown to the respondent MUST be natural, polite Ukrainian. Return ONLY JSON.
+All texts shown to the respondent MUST be natural, polite Ukrainian and laconic: one short sentence
+(about 15 words max), at most one emoji, no repeated thanks or apologies. Return ONLY JSON.
 """
 
 

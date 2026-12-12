@@ -59,7 +59,7 @@ def onboarding_text(survey: Survey, question_count: int, in_thread: bool) -> str
     text = texts.ONBOARDING.format(
         title=survey.title, intro=survey.intro or texts.DEFAULT_INTRO, count=question_count, minutes=minutes,
         anon_line=texts.ONBOARDING_ANON if survey.is_anonymous else texts.ONBOARDING_NOT_ANON)
-    return f"{texts.THREAD_NOTICE}\n\n{text}" if in_thread else text
+    return f"{text}\n{texts.THREAD_NOTICE}" if in_thread else text
 
 
 async def begin(db: Database, survey: Survey, user_id: int, username: str,
