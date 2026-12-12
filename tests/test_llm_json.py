@@ -59,7 +59,7 @@ def fake_gemini(replies) -> tuple[GeminiLLM, FakeModels]:
     g = GeminiLLM.__new__(GeminiLLM)  # skip real client creation
     models = FakeModels(replies)
     g._client = SimpleNamespace(aio=SimpleNamespace(models=models))
-    g._model = "fake"
+    g._model, g._fallback = "fake", None
     return g, models
 
 
@@ -115,3 +115,82 @@ async def test_mock_edits_only_target():
     assert result.questions[1].text != CURRENT[1].text
     assert [q.text for i, q in enumerate(result.questions) if i != 1] == \
            [q.text for i, q in enumerate(CURRENT) if i != 1]
+
+
+# ---------- Gemini outages: retries, fallback model, honest failure ----------
+class FailingModels:
+    """Plays outcomes in order: an Exception is raised, a str is returned as response text."""
+
+    def __init__(self, outcomes):
+        self.outcomes = list(outcomes)
+        self.models_called = []
+
+    async def generate_content(self, model, **kwargs):
+        self.models_called.append(model)
+        o = self.outcomes.pop(0)
+        if isinstance(o, Exception):
+            raise o
+        return SimpleNamespace(text=o)
+
+
+def _gemini_with(outcomes, monkeypatch, fallback="backup"):
+    monkeypatch.setattr(llm, "SERVER_RETRY_DELAYS", (0, 0, 0))
+    g = GeminiLLM.__new__(GeminiLLM)
+    models = FailingModels(outcomes)
+    g._client = SimpleNamespace(aio=SimpleNamespace(models=models))
+    g._model, g._fallback = "main", fallback
+    return g, models
+
+
+def _err(code):
+    from google.genai import errors
+    cls = errors.ServerError if code >= 500 else errors.ClientError
+    return cls(code, {"error": {"code": code, "message": "x", "status": "X"}})
+
+
+async def test_503_retried_with_backoff_then_success(monkeypatch):
+    g, m = _gemini_with([_err(503), _err(503), json.dumps(GOOD_DRAFT)], monkeypatch)
+    assert await g.generate_survey("material") is not None
+    assert m.models_called == ["main", "main", "main"]
+
+
+async def test_503_four_times_switches_to_fallback_model(monkeypatch):
+    g, m = _gemini_with([_err(503)] * 4 + [TimeoutError("slow"), json.dumps(GOOD_DRAFT)], monkeypatch)
+    assert await g.generate_survey("material") is not None
+    assert m.models_called == ["main"] * 4 + ["backup"] * 2
+
+
+async def test_quota_or_missing_model_goes_straight_to_fallback(monkeypatch):
+    g, m = _gemini_with([_err(429), json.dumps(GOOD_DRAFT)], monkeypatch)
+    assert await g.generate_survey("material") is not None
+    assert m.models_called == ["main", "backup"]
+    g, m = _gemini_with([_err(404), json.dumps(GOOD_DRAFT)], monkeypatch)
+    assert await g.generate_survey("material") is not None and m.models_called == ["main", "backup"]
+
+
+async def test_everything_down_raises_unavailable(monkeypatch):
+    g, m = _gemini_with([_err(503)] * 8, monkeypatch)
+    with pytest.raises(llm.LLMUnavailable):
+        await g.generate_survey("material")
+    assert len(m.models_called) == 8
+    g, _ = _gemini_with([_err(429), _err(429)], monkeypatch)
+    with pytest.raises(llm.LLMRateLimited):
+        await g.generate_survey("material")
+
+
+async def test_bad_json_twice_is_none_not_unavailable(monkeypatch):
+    g, m = _gemini_with(["not json", "{}"], monkeypatch)
+    assert await g.generate_survey("material") is None and m.models_called == ["main", "main"]
+
+
+async def test_no_fallback_configured(monkeypatch):
+    g, m = _gemini_with([_err(503)] * 4, monkeypatch, fallback=None)
+    with pytest.raises(llm.LLMUnavailable):
+        await g.generate_survey("material")
+    assert m.models_called == ["main"] * 4
+
+
+def test_fallback_model_config():
+    from config import DEFAULT_FALLBACK_MODEL, load_config
+    assert load_config({"DISCORD_TOKEN": "x"}).gemini_fallback_model == DEFAULT_FALLBACK_MODEL
+    assert load_config({"DISCORD_TOKEN": "x", "GEMINI_FALLBACK_MODEL": "-"}).gemini_fallback_model is None

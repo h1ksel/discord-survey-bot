@@ -31,6 +31,7 @@ class Config:
     dev_guild_id: int | None  # sync slash commands instantly to one server
     gemini_api_key: str | None
     gemini_model: str
+    gemini_fallback_model: str | None
     mock_llm: bool
     db_path: str
     log_level: str
@@ -84,11 +85,21 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         dev_guild_id=_parse_int("DEV_GUILD_ID", env.get("DEV_GUILD_ID")),
         gemini_api_key=(env.get("GEMINI_API_KEY") or "").strip() or None,
         gemini_model=(env.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip(),
+        # A different model has its own capacity and free-tier quota; "-" disables the fallback.
+        gemini_fallback_model=_fallback_model(env.get("GEMINI_FALLBACK_MODEL")),
         mock_llm=(env.get("MOCK_LLM") or "1").strip() == "1",
         db_path=resolve_db_path((env.get("DB_PATH") or "survey.db").strip()),
         log_level=log_level,
         interview_mode=interview_mode,
     )
+
+
+DEFAULT_FALLBACK_MODEL = "gemini-3.1-flash-lite"
+
+
+def _fallback_model(raw: str | None) -> str | None:
+    value = (raw or DEFAULT_FALLBACK_MODEL).strip()
+    return None if value in ("-", "none", "") else value
 
 
 PROJECT_DIR = Path(__file__).resolve().parent

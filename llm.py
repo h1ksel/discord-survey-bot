@@ -6,6 +6,7 @@ No Discord imports here.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -23,12 +24,20 @@ log = logging.getLogger(__name__)
 
 T = TypeVar("T", bound=BaseModel)
 
-MAX_ATTEMPTS = 2  # first try + exactly one retry
+MAX_ATTEMPTS = 2  # bad JSON: first try + exactly one retry
+SERVER_RETRY_DELAYS = (1.0, 2.0, 4.0)  # 503/timeout on one model: pauses between attempts (4 attempts)
 _FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
 
 
-class LLMRateLimited(Exception):
-    """Gemini returned 429 (free-tier quota). Caller shows a polite 'try later'."""
+class LLMUnavailable(Exception):
+    """Gemini failed on its side on every model and attempt (503, network, 4xx): not the user's fault.
+
+    Callers show an honest «сервіс перевантажений, спробуйте ще раз» and change nothing.
+    """
+
+
+class LLMRateLimited(LLMUnavailable):
+    """429: free-tier quota used up on every model. A special case of «unavailable»."""
 
 
 @dataclass
@@ -117,17 +126,22 @@ class LLM(Protocol):
 
 # ---------- real Gemini ----------
 class GeminiLLM:
-    def __init__(self, api_key: str, model: str) -> None:
+    def __init__(self, api_key: str, model: str, fallback_model: str | None = None) -> None:
         from google import genai  # imported lazily so mock mode needs no SDK setup
 
         self._client = genai.Client(api_key=api_key)
         self._model = model
+        self._fallback = fallback_model if fallback_model and fallback_model != model else None
 
     async def _structured(self, purpose: str, schema: type[T], system: str, user_content: Any,
                           temperature: float = 0.4) -> T | None:
-        """One structured call with one retry. Returns None if both attempts fail.
+        """One structured call, resilient to Gemini outages.
 
         user_content is a string, or a list of parts (text + audio) for transcription.
+        - 503 / timeouts: up to 4 attempts with pauses 1-2-4 s, then the fallback model;
+        - 429 (quota) or 400/404 (e.g. model unavailable): go straight to the fallback model;
+        - invalid JSON: one retry, then None (the caller's «uncertain» path);
+        - every model failed on Gemini's side: LLMRateLimited / LLMUnavailable.
         """
         from google.genai import errors, types
 
@@ -137,34 +151,48 @@ class GeminiLLM:
             response_schema=schema,
             temperature=temperature,
         )
-        for attempt in range(1, MAX_ATTEMPTS + 1):
-            try:
-                resp = await self._client.aio.models.generate_content(
-                    model=self._model, contents=user_content, config=config)
-            except errors.ClientError as exc:
-                if exc.code == 429:
-                    log.warning("[%s] rate limited by Gemini: %s", purpose, exc)
-                    raise LLMRateLimited(str(exc)) from exc
-                log.error("[%s] attempt %d: client error %s", purpose, attempt, exc)
-                return None  # 400/403 won't fix themselves on retry
-            except errors.APIError as exc:  # 5xx etc.
-                log.error("[%s] attempt %d: API error %s", purpose, attempt, exc)
-                continue
+        bad_json = 0
+        rate_limited = False
+        for model in filter(None, (self._model, self._fallback)):
+            for attempt in range(len(SERVER_RETRY_DELAYS) + 1):
+                if attempt:
+                    await asyncio.sleep(SERVER_RETRY_DELAYS[attempt - 1])
+                try:
+                    resp = await self._client.aio.models.generate_content(
+                        model=model, contents=user_content, config=config)
+                except errors.ClientError as exc:  # 4xx: retrying the same model won't help
+                    rate_limited = rate_limited or exc.code == 429
+                    log.warning("[%s] %s: client error %s -> next model", purpose, model, exc)
+                    break
+                except errors.APIError as exc:  # 5xx, e.g. 503 "high demand"
+                    log.warning("[%s] %s attempt %d: server error %s", purpose, model, attempt + 1, exc)
+                    continue
+                except Exception:  # network timeouts, connection resets, SDK surprises
+                    log.exception("[%s] %s attempt %d: request failed", purpose, model, attempt + 1)
+                    continue
 
-            raw = resp.text or ""
-            try:
-                result = parse_json_response(raw, schema)
-            except ValidationError as exc:
-                log.warning("[%s] attempt %d: invalid JSON (%d errors): %s | raw=%.500s",
-                            purpose, attempt, exc.error_count(), exc.errors()[0]["msg"], raw)
-                continue
+                raw = resp.text or ""
+                try:
+                    result = parse_json_response(raw, schema)
+                except ValidationError as exc:
+                    bad_json += 1
+                    log.warning("[%s] %s: invalid JSON (%d errors): %s | raw=%.500s",
+                                purpose, model, exc.error_count(), exc.errors()[0]["msg"], raw)
+                    if bad_json >= MAX_ATTEMPTS:
+                        log.error("[%s] invalid JSON %d times -> fallback", purpose, bad_json)
+                        return None
+                    continue
 
-            log.info("[%s] Gemini JSON: %s", purpose,
-                     json.dumps(result.model_dump(), ensure_ascii=False)[:2000])
-            return result
+                if model != self._model:
+                    log.info("[%s] answered by fallback model %s", purpose, model)
+                log.info("[%s] Gemini JSON: %s", purpose,
+                         json.dumps(result.model_dump(), ensure_ascii=False)[:2000])
+                return result
 
-        log.error("[%s] giving up after %d attempts -> fallback", purpose, MAX_ATTEMPTS)
-        return None
+        log.error("[%s] Gemini unavailable on all models", purpose)
+        if rate_limited:
+            raise LLMRateLimited(purpose)
+        raise LLMUnavailable(purpose)
 
     async def generate_survey(self, material: str, audience: str | None = None,
                               decision_goal: str | None = None) -> SurveyDraft | None:
@@ -229,5 +257,5 @@ def create_llm(config: Config) -> LLM:
         log.warning("LLM mode: MOCK (%s) - surveys get template questions, no real AI. "
                     "Set MOCK_LLM=0 and GEMINI_API_KEY in .env for Gemini.", reason)
         return MockLLM()
-    log.info("LLM mode: Gemini (%s)", config.gemini_model)
-    return GeminiLLM(config.gemini_api_key, config.gemini_model)
+    log.info("LLM mode: Gemini (%s, fallback: %s)", config.gemini_model, config.gemini_fallback_model or "-")
+    return GeminiLLM(config.gemini_api_key, config.gemini_model, config.gemini_fallback_model)

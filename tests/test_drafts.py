@@ -112,3 +112,18 @@ async def test_mock_questions_name_the_topic():
     for q in draft.questions:
         assert "Черга в їдальні на великій перерві" in q.text
         assert "з цим" not in q.text
+
+
+async def test_gemini_down_gives_honest_error_and_keeps_draft(db):
+    import drafts
+    from llm import LLMUnavailable
+    from mock_llm import MockLLM
+
+    class Down(MockLLM):
+        async def generate_survey(self, *a, **k):
+            raise LLMUnavailable("503")
+
+    out = await drafts.create_draft(db, Down(), material="Черга в їдальні на великій перерві, учні не встигають.",
+                                    audience=None, decision_goal=None, is_anonymous=True, guild_id=1,
+                                    created_by=1, admin_channel_id=2, public_channel_id=3)
+    assert out.error == "llm_unavailable" and out.survey is not None

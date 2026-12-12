@@ -114,7 +114,10 @@ async def _start_new(interaction: discord.Interaction, survey: Survey, progress:
         return
     await send_turn(channel, session, result, progress)
 
-    reply = texts.TAKE_SENT_DM if channel_type == "dm" else texts.TAKE_SENT_THREAD.format(thread=channel.mention)
+    if channel_type == "thread":
+        reply = texts.TAKE_SENT_THREAD.format(thread=channel.mention)
+    else:  # say honestly when DM is only the fallback for a thread that could not be created
+        reply = texts.TAKE_SENT_DM_FALLBACK if order[0] == "thread" else texts.TAKE_SENT_DM
     await interaction.followup.send(reply, ephemeral=True)
 
 

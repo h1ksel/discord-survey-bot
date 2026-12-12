@@ -180,7 +180,7 @@ class Report:
 
 
 async def build_report(db: Database, llm: LLM, survey: Survey) -> Report | None:
-    """None if nobody answered yet. LLMRateLimited propagates to the caller."""
+    """None if nobody answered yet. LLMUnavailable / LLMRateLimited propagate to the caller."""
     questions = await db.get_questions(survey.id)
     sessions = await db.list_sessions(survey.id)
     answers = await db.get_survey_answers(survey.id)

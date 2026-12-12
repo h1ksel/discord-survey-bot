@@ -13,7 +13,7 @@ import logging
 from dataclasses import dataclass, field
 
 from db import Database
-from llm import LLM, LLMRateLimited
+from llm import LLM, LLMRateLimited, LLMUnavailable
 from models import NewQuestion, Question, Survey
 
 log = logging.getLogger(__name__)
@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 # Error codes -> texts.py maps them to Ukrainian messages
 ERR_LLM_FAILED = "llm_failed"
 ERR_RATE_LIMITED = "rate_limited"
+ERR_LLM_UNAVAILABLE = "llm_unavailable"
 ERR_NOT_DRAFT = "not_draft"
 ERR_NOT_FOUND = "not_found"
 ERR_NO_QUESTIONS = "no_questions"
@@ -86,8 +87,8 @@ async def apply_edit(db: Database, llm: LLM, survey_id: int, instruction: str) -
     current = await db.get_questions(survey_id)
     try:
         result = await llm.edit_survey_draft(current, instruction)
-    except LLMRateLimited:
-        return DraftOutcome(survey=survey, questions=current, error=ERR_RATE_LIMITED)
+    except LLMUnavailable as exc:
+        return DraftOutcome(survey=survey, questions=current, error=_unavailable_code(exc))
     if result is None:
         return DraftOutcome(survey=survey, questions=current, error=ERR_LLM_FAILED)
 
@@ -101,6 +102,10 @@ async def apply_edit(db: Database, llm: LLM, survey_id: int, instruction: str) -
 
 
 # ---------- internals ----------
+def _unavailable_code(exc: LLMUnavailable) -> str:
+    return ERR_RATE_LIMITED if isinstance(exc, LLMRateLimited) else ERR_LLM_UNAVAILABLE
+
+
 def _check_draft(survey: Survey | None) -> str | None:
     if survey is None:
         return ERR_NOT_FOUND
@@ -114,8 +119,8 @@ async def _generate_into(db: Database, llm: LLM, survey: Survey) -> DraftOutcome
     had_questions = bool(await db.get_questions(survey.id))
     try:
         draft = await llm.generate_survey(survey.raw_material, survey.audience, survey.decision_goal)
-    except LLMRateLimited:
-        return DraftOutcome(survey=survey, error=ERR_RATE_LIMITED)
+    except LLMUnavailable as exc:
+        return DraftOutcome(survey=survey, error=_unavailable_code(exc))
     if draft is None:
         return DraftOutcome(survey=survey, error=ERR_LLM_FAILED)
 
