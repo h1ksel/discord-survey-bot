@@ -58,6 +58,9 @@ async def start_interview_from_button(interaction: discord.Interaction, survey_i
 
     async with _user_locks[user.id]:  # double clicks must not create two sessions
         entry = await interview.check_entry(db, survey_id, user.id, is_admin=is_admin(user, bot.config))
+        if entry.kind == "not_active":  # should not happen for a published post: log for diagnosis
+            log.warning("take #%d by %s: survey is %s in %s", survey_id, user.id,
+                        entry.survey.status if entry.survey else "missing", bot.config.db_path)
         if entry.kind in ("not_active", "closed", "completed"):
             msg = {"not_active": texts.TAKE_NOT_ACTIVE, "closed": texts.TAKE_CLOSED,
                    "completed": texts.TAKE_ALREADY_DONE}[entry.kind]

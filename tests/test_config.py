@@ -30,3 +30,23 @@ def test_interview_mode_default_and_validation():
     assert load_config({"DISCORD_TOKEN": "x", "INTERVIEW_MODE": "DM"}).interview_mode == "dm"
     with pytest.raises(ConfigError, match="INTERVIEW_MODE"):
         load_config({"DISCORD_TOKEN": "x", "INTERVIEW_MODE": "email"})
+
+
+def test_relative_db_path_is_anchored_to_project_folder():
+    from pathlib import Path
+
+    from config import PROJECT_DIR, resolve_db_path
+    assert resolve_db_path("survey.db") == str(PROJECT_DIR / "survey.db")
+    assert resolve_db_path("/tmp/x.db") == "/tmp/x.db"
+    assert resolve_db_path(":memory:") == ":memory:"
+    assert Path(resolve_db_path("survey.db")).is_absolute()
+
+
+def test_second_bot_instance_is_refused(tmp_path):
+    from main import _single_instance_lock
+    db = str(tmp_path / "s.db")
+    first = _single_instance_lock(db)
+    assert first is not None
+    assert _single_instance_lock(db) is None  # a second copy can't start
+    first.close()
+    assert _single_instance_lock(db) is not None  # free again once the first one is gone

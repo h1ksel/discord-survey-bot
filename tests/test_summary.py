@@ -129,3 +129,17 @@ async def test_report_shows_concrete_numbers_and_anomalies(db):
     assert "1: 0 · 2: 0 · 3: 0 · 4: 1 · 5: 0" in md
     q1_payload = spy.payloads[0]
     assert q1_payload["computed_stats"]["values"] == [30] and q1_payload["computed_stats"]["anomalies"]
+
+
+async def test_non_anonymous_survey_works_the_same_and_hides_names_from_llm(db, active_survey):
+    await db.update_survey(active_survey.id, is_anonymous=0)
+    survey = await db.get_survey(active_survey.id)
+    assert not survey.is_anonymous
+    entry = await interview.check_entry(db, survey.id, 31)
+    assert entry.kind == "new"
+    assert texts.ONBOARDING_NOT_ANON in interview.onboarding_text(survey, 3, in_thread=True)
+    await _answer_all(db, survey, 31, "Іван Відкритий", ["Ходжу щодня", "10 хвилин", "Одна каса працює"])
+    spy = SpyLLM()
+    report = await summary.build_report(db, spy, survey)
+    assert "Іван" not in json.dumps(spy.payloads, ensure_ascii=False) and "Іван" not in report.markdown
+    assert "Анонімне: ні" in report.markdown

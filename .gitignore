@@ -11,3 +11,4 @@ tmp_audio/
 *.ogg
 *.wav
 *.mp3
+*.lock
