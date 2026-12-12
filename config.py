@@ -75,7 +75,7 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         admin_user_ids=_parse_id_list("ADMIN_USER_IDS", env.get("ADMIN_USER_IDS")),
         dev_guild_id=_parse_int("DEV_GUILD_ID", env.get("DEV_GUILD_ID")),
         gemini_api_key=(env.get("GEMINI_API_KEY") or "").strip() or None,
-        gemini_model=(env.get("GEMINI_MODEL") or "gemini-2.5-flash").strip(),
+        gemini_model=(env.get("GEMINI_MODEL") or "gemini-3.5-flash-lite").strip(),
         mock_llm=(env.get("MOCK_LLM") or "1").strip() == "1",
         db_path=(env.get("DB_PATH") or "survey.db").strip(),
         log_level=log_level,
