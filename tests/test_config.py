@@ -23,3 +23,10 @@ def test_garbage_id_is_reported():
 def test_bad_log_level_is_reported():
     with pytest.raises(ConfigError, match="LOG_LEVEL"):
         load_config({"DISCORD_TOKEN": "x", "LOG_LEVEL": "verbose"})
+
+
+def test_interview_mode_default_and_validation():
+    assert load_config({"DISCORD_TOKEN": "x"}).interview_mode == "thread"
+    assert load_config({"DISCORD_TOKEN": "x", "INTERVIEW_MODE": "DM"}).interview_mode == "dm"
+    with pytest.raises(ConfigError, match="INTERVIEW_MODE"):
+        load_config({"DISCORD_TOKEN": "x", "INTERVIEW_MODE": "email"})
