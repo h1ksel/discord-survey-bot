@@ -1,0 +1,52 @@
+"""Discord client: intents, cog loading, slash command sync."""
+from __future__ import annotations
+
+import logging
+
+import discord
+from discord.ext import commands
+
+from config import Config
+from permissions import should_ignore_author
+
+log = logging.getLogger(__name__)
+
+COGS = ["cogs.admin"]
+
+
+def build_intents() -> discord.Intents:
+    """Intents must ALSO be enabled in the Developer Portal (see README)."""
+    intents = discord.Intents.default()
+    intents.message_content = True  # read respondents' text answers
+    intents.members = True  # resolve roles for admin checks
+    return intents
+
+
+class SurveyBot(commands.Bot):
+    def __init__(self, config: Config) -> None:
+        # No text prefix commands: we only use slash commands.
+        super().__init__(command_prefix=commands.when_mentioned, intents=build_intents())
+        self.config = config
+
+    async def setup_hook(self) -> None:
+        """Runs once before connecting: load cogs and register slash commands."""
+        for cog in COGS:
+            await self.load_extension(cog)
+
+        if self.config.dev_guild_id:
+            # Guild sync is instant; global sync can take up to an hour.
+            guild = discord.Object(id=self.config.dev_guild_id)
+            self.tree.copy_global_to(guild=guild)
+            synced = await self.tree.sync(guild=guild)
+            log.info("Synced %d commands to guild %s", len(synced), self.config.dev_guild_id)
+        else:
+            synced = await self.tree.sync()
+            log.info("Synced %d global commands (may take a while to appear)", len(synced))
+
+    async def on_ready(self) -> None:
+        log.info("Logged in as %s (id=%s)", self.user, self.user.id if self.user else "?")
+
+    async def on_message(self, message: discord.Message) -> None:
+        if should_ignore_author(message.author):
+            return
+        await self.process_commands(message)

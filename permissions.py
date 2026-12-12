@@ -1,0 +1,34 @@
+"""Single source of truth for "who is an admin".
+
+Duck-typed on purpose: works with discord.Member, discord.User and test fakes,
+so it can be unit-tested without Discord.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from config import Config
+
+
+def is_admin(user: Any, config: Config) -> bool:
+    """True if the user has Administrator, the admin role, or is whitelisted."""
+    # 1. Explicit whitelist works everywhere, including DMs.
+    if user.id in config.admin_user_ids:
+        return True
+
+    # 2. Guild-only checks: a plain User (e.g. in DMs) has no permissions/roles.
+    perms = getattr(user, "guild_permissions", None)
+    if perms is not None and perms.administrator:
+        return True
+
+    if config.admin_role_id is not None:
+        role_ids = {role.id for role in getattr(user, "roles", [])}
+        if config.admin_role_id in role_ids:
+            return True
+
+    return False
+
+
+def should_ignore_author(author: Any) -> bool:
+    """Ignore all bots, which includes this bot's own messages."""
+    return bool(getattr(author, "bot", False))

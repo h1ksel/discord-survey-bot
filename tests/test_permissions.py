@@ -1,0 +1,37 @@
+from types import SimpleNamespace as NS
+
+from config import load_config
+from permissions import is_admin, should_ignore_author
+
+CFG = load_config({"DISCORD_TOKEN": "x", "ADMIN_ROLE_ID": "500", "ADMIN_USER_IDS": "7"})
+
+
+def member(user_id=1, administrator=False, role_ids=()):
+    return NS(
+        id=user_id,
+        guild_permissions=NS(administrator=administrator),
+        roles=[NS(id=r) for r in role_ids],
+    )
+
+
+def test_administrator_permission():
+    assert is_admin(member(administrator=True), CFG)
+
+
+def test_admin_role():
+    assert is_admin(member(role_ids=[500]), CFG)
+
+
+def test_whitelisted_user_even_in_dm():
+    dm_user = NS(id=7)  # plain User: no roles or permissions
+    assert is_admin(dm_user, CFG)
+
+
+def test_regular_member_is_denied():
+    assert not is_admin(member(role_ids=[123]), CFG)
+    assert not is_admin(NS(id=99), CFG)
+
+
+def test_bots_are_ignored():
+    assert should_ignore_author(NS(bot=True))
+    assert not should_ignore_author(NS(bot=False))

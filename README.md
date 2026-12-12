@@ -1,0 +1,34 @@
+# AI-бот опитувань для Discord
+
+Бот перетворює опис задачі адміна на опитування, проводить інтерв'ю з респондентами в особистих повідомленнях (текстом або голосом) і готує звіт. Мозок — Google Gemini.
+
+> Проєкт у розробці. План і критерії готовності: [docs/roadmap.md](docs/roadmap.md).
+
+## Встановлення (macOS)
+
+```bash
+brew install python@3.12 ffmpeg
+cd discord-survey-bot
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env   # заповніть значення
+python3 main.py
+```
+
+## Налаштування бота в Discord Developer Portal
+
+1. **Bot → Privileged Gateway Intents**: увімкніть **Message Content Intent** і **Server Members Intent**. Без них бот не запуститься.
+2. **OAuth2 → URL Generator**: scopes `bot` + `applications.commands`; права: Send Messages, Embed Links, Attach Files, Create Private Threads, Send Messages in Threads, Read Message History.
+3. Укажіть `DEV_GUILD_ID` у `.env` — тоді слеш-команди з'являться на вашому сервері одразу.
+
+## Команди
+
+| Команда | Хто | Що робить |
+|---|---|---|
+| `/ping` | усі | Перевірка, що бот онлайн |
+
+## Тести
+
+```bash
+MOCK_LLM=1 pytest
+```
