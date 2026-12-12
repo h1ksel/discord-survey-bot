@@ -34,21 +34,22 @@ class MockLLM:
             )
         log.info("[mock] generate_survey: returning 5 template questions")
         topic = " ".join(material.split())[:80]
+        subject = short_subject(material)
         return SurveyDraft(
             needs_clarification=False, clarification_questions=[],
             detected_audience=audience, detected_decision_goal=decision_goal,
             title=f"[MOCK] {topic[:50]}",
             intro=f"Тестовий режим без ШІ (MOCK_LLM=1). Тема від адміністратора: «{topic}…»",
             questions=[
-                QuestionDraft(text="Як часто ви з цим стикаєтеся?", goal="частота",
+                QuestionDraft(text=f"Як часто ви стикаєтеся з темою «{subject}»?", goal="частота",
                               completion_criteria="Названо частоту (щодня, раз на тиждень тощо)", q_type="open"),
-                QuestionDraft(text="Скільки хвилин це зазвичай займає?", goal="тривалість",
+                QuestionDraft(text=f"Скільки хвилин у вас зазвичай забирає «{subject}»?", goal="тривалість",
                               completion_criteria="Є число або діапазон хвилин", q_type="number"),
-                QuestionDraft(text="Що саме заважає найбільше?", goal="головна проблема",
+                QuestionDraft(text=f"Що саме найбільше заважає вам у темі «{subject}»?", goal="головна проблема",
                               completion_criteria="Названо хоча б одну конкретну причину", q_type="open"),
-                QuestionDraft(text="Наскільки це важливо для вас за шкалою від 1 до 5?", goal="важливість",
-                              completion_criteria="Є число від 1 до 5", q_type="scale"),
-                QuestionDraft(text="Що б ви змінили в першу чергу?", goal="пріоритет змін",
+                QuestionDraft(text=f"Наскільки тема «{subject}» важлива для вас за шкалою від 1 до 5?",
+                              goal="важливість", completion_criteria="Є число від 1 до 5", q_type="scale"),
+                QuestionDraft(text=f"Що б ви змінили в першу чергу щодо «{subject}»?", goal="пріоритет змін",
                               completion_criteria="Названо хоча б одну конкретну зміну", q_type="open"),
             ],
             cleanup_notes=[],
@@ -176,3 +177,11 @@ def _find_target(instruction: str, n: int) -> int | None:
         if stem in text and idx <= n:
             return idx
     return None
+
+
+def short_subject(material: str, limit: int = 40) -> str:
+    """First sentence of the admin material, cut at a word boundary: the topic named in mock questions."""
+    first = re.split(r"[.!?\n]", " ".join(material.split()), maxsplit=1)[0].strip()
+    if len(first) <= limit:
+        return first
+    return first[:limit].rsplit(" ", 1)[0] + "…"

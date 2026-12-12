@@ -81,8 +81,10 @@ def next_open_question(questions: list[Question], answers: list[Answer],
     return None
 
 
-def format_question(q: Question, total: int) -> str:
-    return texts.QUESTION_PROMPT.format(n=q.order_index, total=total, text=q.text)
+def format_question(q: Question, total: int, title: str = "") -> str:
+    """Question message; the survey topic is repeated on top so every question is self-contained."""
+    body = texts.QUESTION_PROMPT.format(n=q.order_index, total=total, text=q.text)
+    return texts.QUESTION_TOPIC.format(title=title) + "\n" + body if title else body
 
 
 def _current(questions: list[Question], session: Session) -> Question | None:

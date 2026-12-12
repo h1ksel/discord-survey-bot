@@ -197,3 +197,10 @@ async def test_clash_on_current_question_is_ignored():
 async def test_rephrase_counter_resets_on_next_question():
     r = await brain.process_user_turn(None, Q, session(1), answers(), "Ходжу щодня", MockLLM())
     assert r.session_updates["rephrase_count"] == 0
+
+
+def test_question_message_shows_survey_topic():
+    q = Question(1, 1, 1, "Як часто ви обідаєте в їдальні?", "g", "c", "open", 2)
+    msg = brain.format_question(q, 5, "Черга в їдальні")
+    assert "Черга в їдальні" in msg and "Питання 1 з 5" in msg and q.text in msg
+    assert brain.format_question(q, 5) == texts.QUESTION_PROMPT.format(n=1, total=5, text=q.text)

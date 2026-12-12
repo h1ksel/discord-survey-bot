@@ -197,7 +197,9 @@ def create_llm(config: Config) -> LLM:
     if config.mock_llm or not config.gemini_api_key:
         from mock_llm import MockLLM
 
-        log.info("LLM mode: MOCK (no API calls)")
+        reason = "GEMINI_API_KEY is empty" if not config.mock_llm else "MOCK_LLM=1"
+        log.warning("LLM mode: MOCK (%s) - surveys get template questions, no real AI. "
+                    "Set MOCK_LLM=0 and GEMINI_API_KEY in .env for Gemini.", reason)
         return MockLLM()
     log.info("LLM mode: Gemini (%s)", config.gemini_model)
     return GeminiLLM(config.gemini_api_key, config.gemini_model)
