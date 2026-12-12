@@ -67,3 +67,13 @@ async def test_drafts_are_invisible(db):
 async def test_onboarding_mentions_anonymity_and_thread_notice(active_survey):
     text = interview.onboarding_text(active_survey, 3, in_thread=True)
     assert "анонімне" in text and "модератори" in text and "голосов" in text
+
+
+async def test_admin_can_retake_completed_survey(db, active_survey):
+    session, _ = await interview.begin(db, active_survey, 42, "admin", 900, "thread")
+    await db.update_session(session.id, status="completed")
+    assert (await interview.check_entry(db, active_survey.id, 42)).kind == "completed"  # regular user
+    entry = await interview.check_entry(db, active_survey.id, 42, is_admin=True)
+    assert entry.kind == "new" and await db.get_session_by_id(session.id) is None
+    new_session, _ = await interview.begin(db, active_survey, 42, "admin", 901, "thread")
+    assert all(a.status == "unanswered" for a in await db.get_answers(new_session.id))
