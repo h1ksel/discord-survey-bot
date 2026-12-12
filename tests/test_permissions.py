@@ -35,3 +35,8 @@ def test_regular_member_is_denied():
 def test_bots_are_ignored():
     assert should_ignore_author(NS(bot=True))
     assert not should_ignore_author(NS(bot=False))
+
+
+def test_bot_never_pings_everyone_or_roles():
+    from bot import SAFE_MENTIONS
+    assert SAFE_MENTIONS.everyone is False and SAFE_MENTIONS.roles is False
