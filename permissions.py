@@ -10,8 +10,11 @@ from typing import Any
 from config import Config
 
 
-def is_admin(user: Any, config: Config) -> bool:
-    """True if the user has Administrator, the admin role, or is whitelisted."""
+def is_admin(user: Any, config: Config, organizer_role_id: int | None = None) -> bool:
+    """True if the user has Administrator, an admin role, or is whitelisted.
+
+    organizer_role_id: the «Організатор опитувань» role created by /setup for this guild.
+    """
     # 1. Explicit whitelist works everywhere, including DMs.
     if user.id in config.admin_user_ids:
         return True
@@ -21,10 +24,11 @@ def is_admin(user: Any, config: Config) -> bool:
     if perms is not None and perms.administrator:
         return True
 
-    if config.admin_role_id is not None:
-        role_ids = {role.id for role in getattr(user, "roles", [])}
-        if config.admin_role_id in role_ids:
-            return True
+    role_ids = {role.id for role in getattr(user, "roles", [])}
+    if config.admin_role_id is not None and config.admin_role_id in role_ids:
+        return True
+    if organizer_role_id is not None and organizer_role_id in role_ids:
+        return True
 
     return False
 

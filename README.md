@@ -46,7 +46,7 @@ python main.py
 ## Налаштування бота в Discord Developer Portal
 
 1. **Bot → Privileged Gateway Intents**: увімкніть **Message Content Intent** і **Server Members Intent**.
-2. **OAuth2 → URL Generator**: scopes `bot` + `applications.commands`; права: Send Messages, Embed Links, Attach Files, Create Private Threads, Send Messages in Threads, Read Message History.
+2. **OAuth2 → URL Generator**: scopes `bot` + `applications.commands`; права: Send Messages, Embed Links, Attach Files, Create Private Threads, Send Messages in Threads, Read Message History, а для `/setup` ще **Manage Channels**, **Manage Roles**, **Manage Messages** (закріпити привітання).
 3. `DEV_GUILD_ID` у `.env` — слеш-команди з'являться на вашому сервері одразу.
 
 ## Де проходить інтерв'ю
@@ -58,13 +58,14 @@ python main.py
 | Команда | Хто | Що робить |
 |---|---|---|
 | `/ping` | усі | Перевірка, що бот онлайн |
+| `/setup` | адмін | Базовий макет сервера: роль «Організатор опитувань», канали для опитувань і для організаторів (з підтвердженням, без дублів) |
 | `/survey анонімне канал [голос]` | адмін | Чернетка опитування з тексту або голосового |
 | `/participate` | усі | Активні опитування з кнопками «Пройти опитування» |
 | `/close опитування` | адмін | Закрити опитування |
 | `/summary опитування` | адмін | Звіт: учасники, цифри, теми, цитати, рекомендації (`.md`) |
 | `/export опитування` | адмін | Усі відповіді в CSV (Excel / Numbers) |
 
-Адмін — це користувач з `ADMIN_USER_IDS`, роль `ADMIN_ROLE_ID` або право «Адміністратор» на сервері. Права перевіряються в коді на кожній команді, кнопці й формі. Адмін може проходити опитування повторно (для тестування).
+Адмін — це користувач з `ADMIN_USER_IDS`, роль `ADMIN_ROLE_ID`, роль «Організатор опитувань» (створює `/setup`) або право «Адміністратор» на сервері. Права перевіряються в коді на кожній команді, кнопці й формі. Адмін може проходити опитування повторно (для тестування).
 
 ## Архітектура
 

@@ -40,3 +40,10 @@ def test_bots_are_ignored():
 def test_bot_never_pings_everyone_or_roles():
     from bot import SAFE_MENTIONS
     assert SAFE_MENTIONS.everyone is False and SAFE_MENTIONS.roles is False
+
+
+def test_organizer_role_from_setup_grants_admin():
+    cfg = load_config({"DISCORD_TOKEN": "x"})
+    assert is_admin(member(role_ids=[900]), cfg, organizer_role_id=900)
+    assert not is_admin(member(role_ids=[900]), cfg)
+    assert not is_admin(member(role_ids=[1]), cfg, organizer_role_id=900)

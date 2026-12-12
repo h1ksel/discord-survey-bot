@@ -110,6 +110,14 @@ CREATE TABLE IF NOT EXISTS messages_log (
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+CREATE TABLE IF NOT EXISTS guild_settings (
+    guild_id            INTEGER PRIMARY KEY,
+    organizer_role_id   INTEGER,
+    survey_channel_id   INTEGER,
+    admin_channel_id    INTEGER,
+    updated_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 CREATE TABLE IF NOT EXISTS respondent_notes (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id   INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -374,6 +382,24 @@ class Database:
             """SELECT n.session_id, n.question_id, n.note FROM respondent_notes n
                JOIN sessions s ON s.id = n.session_id WHERE s.survey_id = ? ORDER BY n.id""", (survey_id,))
         return [(r["session_id"], r["question_id"], r["note"]) for r in rows]
+
+    # ---------- guild settings (/setup) ----------
+    async def save_guild_settings(self, guild_id: int, organizer_role_id: int, survey_channel_id: int,
+                                  admin_channel_id: int) -> None:
+        await self.conn.execute(
+            """INSERT INTO guild_settings (guild_id, organizer_role_id, survey_channel_id, admin_channel_id)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(guild_id) DO UPDATE SET organizer_role_id = excluded.organizer_role_id,
+                   survey_channel_id = excluded.survey_channel_id, admin_channel_id = excluded.admin_channel_id,
+                   updated_at = datetime('now')""",
+            (guild_id, organizer_role_id, survey_channel_id, admin_channel_id))
+        await self.conn.commit()
+
+    async def organizer_roles(self) -> dict[int, int]:
+        """guild_id -> organizer role id, for the in-memory admin check."""
+        rows = await self._fetchall(
+            "SELECT guild_id, organizer_role_id FROM guild_settings WHERE organizer_role_id IS NOT NULL")
+        return {r["guild_id"]: r["organizer_role_id"] for r in rows}
 
     async def add_note(self, session_id: int, question_id: int | None, note: str) -> None:
         await self.conn.execute(

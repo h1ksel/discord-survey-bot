@@ -130,3 +130,9 @@ async def test_migration_adds_undo_column(tmp_path):
     cols = {r["name"] for r in await db._fetchall("PRAGMA table_info(sessions)")}
     await db.close()
     assert "undo_json" in cols
+
+
+async def test_guild_settings_upsert(db):
+    await db.save_guild_settings(10, 900, 1, 2)
+    await db.save_guild_settings(10, 901, 3, 4)  # second /setup run updates, no duplicate
+    assert await db.organizer_roles() == {10: 901}
