@@ -70,7 +70,9 @@ async def test_drafts_are_invisible(db):
 
 async def test_onboarding_mentions_anonymity_and_thread_notice(active_survey):
     text = interview.onboarding_text(active_survey, 3, in_thread=True)
-    assert "анонімне" in text and "модератори" in text and "голосов" in text
+    for must in ("анонімно", "модератори", "голосов", "Питань: **3**", "«пропустити»", "«стоп»", "«назад»"):
+        assert must in text  # everything the task requires, in a few short lines
+    assert text.count("\n") <= 8
 
 
 async def test_admin_can_retake_completed_survey(db, active_survey):
@@ -107,7 +109,7 @@ async def test_contradiction_flow_end_to_end(db, active_survey):
 
     # restart in the middle: resume re-asks the clash question
     resumed = await interview.resume(db, session)
-    assert "Хочу записати правильно" in resumed.messages[-1]
+    assert "Раніше ви написали" in resumed.messages[-1]
 
     r = await interview.handle_text(db, LLM, session, "Насправді щодня, просто хворів")
     session = await db.get_session_by_id(session.id)
