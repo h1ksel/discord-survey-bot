@@ -11,17 +11,27 @@ import re
 from llm import EditResult
 from models import Answer, NewQuestion, Question
 from schemas import (ClashResolution, Contradiction, CorrectedAnswer, ExtractedAnswer, QuestionDraft,
-                     ReplyAnalysis, SurveyDraft)
+                     ReplyAnalysis, SurveyDraft, Transcript)
 
 log = logging.getLogger(__name__)
 
 MIN_MATERIAL_CHARS = 40
+MOCK_VOICE_TEXT = "Не знаю, важко сказати"  # neutral answer that fits any question
 
 _ORDINALS = {"перш": 1, "друг": 2, "трет": 3, "четверт": 4, "п'ят": 5, "шост": 6, "сьом": 7,
              "втор": 2}  # Ukrainian + Russian stems ("друге", "второй")
 
 
 class MockLLM:
+    async def transcribe_audio(self, data: bytes, mime_type: str) -> Transcript:
+        """Tests pass UTF-8 text as fake audio; real audio in mock mode becomes a neutral phrase."""
+        try:
+            text = data.decode("utf-8").strip()
+        except UnicodeDecodeError:
+            text = MOCK_VOICE_TEXT
+        log.info("[mock] transcribe_audio: %d bytes -> %r", len(data), text)
+        return Transcript(text=text, is_empty_or_unintelligible=not text)
+
     async def generate_survey(self, material: str, audience: str | None = None,
                               decision_goal: str | None = None) -> SurveyDraft:
         if len(material.strip()) < MIN_MATERIAL_CHARS and not (audience and decision_goal):
@@ -88,7 +98,7 @@ class MockLLM:
             log.info("[mock] analyze_reply: %s", why)
             return ReplyAnalysis(
                 reasoning=why, is_clarification_question=clar,
-                clarification_reply="Це ще не вирішено — передам ваше питання адміністратору." if clar else None,
+                clarification_reply="Гарне питання! Я передам його організаторам опитування." if clar else None,
                 rephrased_question=(f"Простіше кажучи: {current.text} Наприклад: «раз на тиждень» або «10 хвилин»."
                                     if clar else None),
                 admin_note=user_message.strip() if clar else None,

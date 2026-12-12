@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+import audio
 import brain
 import texts
 from brain import TurnResult
@@ -103,6 +104,19 @@ async def handle_text(db: Database, llm: LLM, session: Session, text: str, via: 
     answers = await db.get_answers(session.id)
     result = await brain.process_user_turn(survey, questions, session, answers, text, llm)
     await _apply(db, session, result)
+    return result
+
+
+async def handle_voice(db: Database, llm: LLM, session: Session, data: bytes, mime: str) -> TurnResult:
+    """Voice message -> transcript -> «Я почув: …» -> exactly the same pipeline as text."""
+    voice = await audio.transcribe(llm, data, mime)
+    if voice.error:
+        result = TurnResult(messages=[texts.VOICE_ERRORS[voice.error]])
+        await db.log_message(session.id, "user", "voice", f"[voice: {voice.error}]")
+        await _log_bot(db, session, result)
+        return result
+    result = await handle_text(db, llm, session, voice.text, via="voice")
+    result.messages.insert(0, texts.VOICE_HEARD.format(text=audio.shown(voice.text)))
     return result
 
 
