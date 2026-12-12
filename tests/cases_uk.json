@@ -18,7 +18,7 @@
 
     {"id": "incomplete_vague_time", "current": 2, "message": "довго", "expect": "followup"},
     {"id": "incomplete_emotional", "current": 2, "message": "капець довго", "expect": "followup"},
-    {"id": "incomplete_one_word", "current": 3, "message": "черга", "expect": "followup"},
+    {"id": "incomplete_one_word", "current": 3, "message": "ну таке", "expect": "followup"},
     {"id": "incomplete_second_followup", "current": 2, "saved": {"2": ["partial", "довго", 1]}, "message": "дуже довго", "expect": "followup"},
     {"id": "incomplete_cap_reached", "current": 2, "saved": {"2": ["partial", "довго", 2]}, "message": "ну довго", "expect": "move_on"},
 
