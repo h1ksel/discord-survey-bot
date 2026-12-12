@@ -78,7 +78,7 @@ BTN_TAKE = "Пройти опитування"
 PUBLIC_CLOSED_TITLE = "🔒 {title} — опитування закрито"
 PUBLIC_CLOSED_DESCRIPTION = 'Дякуємо всім за участь! Відповіді більше не приймаються.'
 
-# --- respondent entry (interview itself comes in step 4) ---
+# --- respondent entry ---
 TAKE_CLOSED = 'Це опитування вже закрите.'
 TAKE_NOT_ACTIVE = "Це опитування зараз недоступне."
 

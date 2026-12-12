@@ -10,7 +10,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Dialogue limits (used from step 5 on)
+# Dialogue limits
 MAX_FOLLOWUPS = 2
 MAX_REPHRASES = 2
 
