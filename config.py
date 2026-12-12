@@ -1,0 +1,76 @@
+"""Environment loading and global constants.
+
+All settings come from `.env` (via python-dotenv). Nothing secret is hardcoded.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+from dotenv import load_dotenv
+
+# Dialogue limits (used from step 5 on)
+MAX_FOLLOWUPS = 2
+MAX_REPHRASES = 2
+
+
+class ConfigError(Exception):
+    """Raised when a required setting is missing or malformed."""
+
+
+@dataclass(frozen=True)
+class Config:
+    discord_token: str
+    admin_role_id: int | None
+    admin_user_ids: frozenset[int]
+    dev_guild_id: int | None  # sync slash commands instantly to one server
+    gemini_api_key: str | None
+    gemini_model: str
+    mock_llm: bool
+    db_path: str
+    log_level: str
+
+
+def _parse_int(name: str, raw: str | None) -> int | None:
+    """Return None for empty values, int otherwise; fail loudly on garbage."""
+    if raw is None or raw.strip() == "":
+        return None
+    try:
+        return int(raw.strip())
+    except ValueError as exc:
+        raise ConfigError(f"{name} must be a number, got: {raw!r}") from exc
+
+
+def _parse_id_list(name: str, raw: str | None) -> frozenset[int]:
+    """Parse '123, 456' into {123, 456}."""
+    if not raw:
+        return frozenset()
+    ids = set()
+    for part in raw.split(","):
+        value = _parse_int(name, part)
+        if value is not None:
+            ids.add(value)
+    return frozenset(ids)
+
+
+def load_config(env: dict[str, str] | None = None) -> Config:
+    """Build Config from the given mapping (tests) or from .env + os.environ."""
+    if env is None:
+        load_dotenv()
+        env = dict(os.environ)
+
+    token = (env.get("DISCORD_TOKEN") or "").strip()
+    if not token:
+        raise ConfigError("DISCORD_TOKEN is missing. Copy .env.example to .env and fill it in.")
+
+    return Config(
+        discord_token=token,
+        admin_role_id=_parse_int("ADMIN_ROLE_ID", env.get("ADMIN_ROLE_ID")),
+        admin_user_ids=_parse_id_list("ADMIN_USER_IDS", env.get("ADMIN_USER_IDS")),
+        dev_guild_id=_parse_int("DEV_GUILD_ID", env.get("DEV_GUILD_ID")),
+        gemini_api_key=(env.get("GEMINI_API_KEY") or "").strip() or None,
+        gemini_model=(env.get("GEMINI_MODEL") or "gemini-2.5-flash").strip(),
+        mock_llm=(env.get("MOCK_LLM") or "1").strip() == "1",
+        db_path=(env.get("DB_PATH") or "survey.db").strip(),
+        log_level=(env.get("LOG_LEVEL") or "INFO").strip().upper(),
+    )
