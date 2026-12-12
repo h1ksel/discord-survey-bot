@@ -78,6 +78,10 @@ async def resume(db: Database, session: Session) -> TurnResult:
     questions = await db.get_questions(session.survey_id)
     answers = await db.get_answers(session.id)
     current = next((q for q in questions if q.id == session.current_question_id), None)
+    if session.pending_clash:  # we were waiting for a clash clarification
+        result = TurnResult(messages=[texts.RESUME, brain.clash_question(session.pending_clash)])
+        await _log_bot(db, session, result)
+        return result
     if current and current.id in {a.question_id for a in answers if a.status not in brain.DONE_STATUSES}:
         result = TurnResult(next_question=current)
     else:
@@ -123,6 +127,8 @@ async def question_total(db: Database, survey_id: int) -> int:
 
 # ---------- internals ----------
 async def _apply(db: Database, session: Session, result: TurnResult) -> None:
+    for qid, note in result.admin_notes:
+        await db.add_note(session.id, qid, note)
     for upd in result.answer_updates:
         await db.update_answer(session.id, upd.question_id, **upd.changes)
     if result.session_updates:

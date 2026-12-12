@@ -1,0 +1,46 @@
+{
+  "questions": [
+    {"id": 1, "text": "Як часто ви обідаєте в їдальні?", "goal": "частота", "criteria": "Названо частоту", "q_type": "open"},
+    {"id": 2, "text": "Скільки хвилин ви стоїте в черзі?", "goal": "час очікування", "criteria": "Є число або діапазон хвилин", "q_type": "number"},
+    {"id": 3, "text": "Що заважає найбільше?", "goal": "головна проблема", "criteria": "Названо конкретну причину", "q_type": "open"},
+    {"id": 4, "text": "Чи встигаєте ви поїсти за перерву?", "goal": "чи вистачає часу", "criteria": "Чітко так або ні", "q_type": "yes_no"}
+  ],
+  "cases": [
+    {"id": "complete_plain", "current": 1, "message": "Ходжу майже щодня", "expect": "complete"},
+    {"id": "complete_fillers", "current": 1, "message": "Ну типу коротше щодня ходжу", "expect": "complete"},
+    {"id": "complete_fillers_minutes", "current": 2, "saved": {"1": ["full", "щодня"]}, "message": "ееее хвилин 20", "expect": "complete"},
+    {"id": "complete_short_number", "current": 2, "message": "ну 15", "expect": "complete"},
+    {"id": "complete_range", "current": 2, "message": "десь 10-15 хв", "expect": "complete"},
+    {"id": "complete_voice_like_words", "current": 2, "message": "ееее ну коротше ну хвилин двадцять мабуть", "expect": "complete"},
+    {"id": "complete_dont_know", "current": 3, "message": "Не знаю, важко сказати", "expect": "complete"},
+    {"id": "complete_yes_no", "current": 4, "message": "Ні, не встигаю", "expect": "complete"},
+    {"id": "complete_yes_fillers", "current": 4, "message": "Ну так, коротше встигаю", "expect": "complete"},
+
+    {"id": "incomplete_vague_time", "current": 2, "message": "довго", "expect": "followup"},
+    {"id": "incomplete_emotional", "current": 2, "message": "капець довго", "expect": "followup"},
+    {"id": "incomplete_one_word", "current": 3, "message": "черга", "expect": "followup"},
+    {"id": "incomplete_second_followup", "current": 2, "saved": {"2": ["partial", "довго", 1]}, "message": "дуже довго", "expect": "followup"},
+    {"id": "incomplete_cap_reached", "current": 2, "saved": {"2": ["partial", "довго", 2]}, "message": "ну довго", "expect": "move_on"},
+
+    {"id": "multi_two_answers", "current": 1, "message": "Ходжу щодня, стою хвилин 15", "expect": "complete", "slots": [2]},
+    {"id": "multi_with_fillers", "current": 1, "message": "Ну типу буваю двічі на тиждень і стою 20 хвилин", "expect": "complete", "slots": [2]},
+
+    {"id": "clarify_meaning", "current": 2, "message": "А що мається на увазі під чергою?", "expect": "clarification"},
+    {"id": "clarify_operational", "current": 3, "message": "А оплата карткою буде?", "expect": "clarification"},
+    {"id": "clarify_not_understood", "current": 1, "message": "не зрозумів питання", "expect": "clarification"},
+    {"id": "clarify_limit", "current": 1, "rephrase_count": 2, "message": "А що це взагалі значить?", "expect": "rephrase_limit"},
+
+    {"id": "clash_daily_vs_never", "current": 3, "saved": {"1": ["full", "ходжу щодня"]}, "message": "Та я майже не ходжу туди, бо черга", "expect": "contradiction"},
+    {"id": "clash_rarely_vs_daily", "current": 2, "saved": {"1": ["full", "ходжу рідко"]}, "message": "та я там щодня обідаю", "expect": "contradiction"},
+    {"id": "no_clash_rarely_thursdays", "current": 3, "saved": {"1": ["full", "ходжу рідко"]}, "message": "буваю щочетверга, і там тісно", "expect": "complete", "no_clash": true},
+    {"id": "no_clash_temporal_change", "current": 3, "saved": {"2": ["full", "20 хвилин"]}, "message": "раніше стояв 20 хв, а тепер майже не стою, бо відкрили другу касу", "expect": "complete", "no_clash": true},
+    {"id": "no_clash_more_detail", "current": 2, "saved": {"1": ["full", "щодня"]}, "message": "хвилин 10, але буває і більше", "expect": "complete", "no_clash": true},
+
+    {"id": "clash_resolution", "current": 3, "saved": {"1": ["clash", "ходжу щодня"]},
+     "pending_clash": {"conflicting_question_id": 1, "current_question_id": 3, "old_phrase": "ходжу щодня", "new_phrase": "майже не ходжу"},
+     "message": "Насправді щодня, просто останній тиждень хворів", "expect": "clash_resolved"},
+
+    {"id": "fast_stop", "current": 2, "message": "Стоп", "expect": "stop"},
+    {"id": "fast_skip", "current": 2, "message": "пропустити", "expect": "skip"}
+  ]
+}

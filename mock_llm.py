@@ -10,8 +10,8 @@ import re
 
 from llm import EditResult
 from models import Answer, NewQuestion, Question
-from schemas import (ClashResolution, Contradiction, ExtractedAnswer, QuestionDraft, ReplyAnalysis,
-                     SurveyDraft)
+from schemas import (ClashResolution, Contradiction, CorrectedAnswer, ExtractedAnswer, QuestionDraft,
+                     ReplyAnalysis, SurveyDraft)
 
 log = logging.getLogger(__name__)
 
@@ -79,8 +79,33 @@ class MockLLM:
         """
         current = next(q for q in questions if q.id == current_question_id)
         clean = strip_fillers(user_message)
+        no_clash = Contradiction(has_contradiction=False, conflicting_question_id=None, previous_phrase=None,
+                                 new_phrase=None, clarification_question=None)
+        no_resolution = ClashResolution(resolved=False, updated_answers=[])
+
+        def build(extracted, *, clar=False, contradiction=no_clash, resolution=no_resolution, why="mock"):
+            log.info("[mock] analyze_reply: %s", why)
+            return ReplyAnalysis(
+                reasoning=why, is_clarification_question=clar,
+                clarification_reply="Це ще не вирішено — передам ваше питання адміністратору." if clar else None,
+                rephrased_question=(f"Простіше кажучи: {current.text} Наприклад: «раз на тиждень» або «10 хвилин»."
+                                    if clar else None),
+                admin_note=user_message.strip() if clar else None,
+                extracted_answers=extracted, contradiction=contradiction, clash_resolution=resolution)
+
+        # Scenario 4b: answer to our clash question -> take it as the corrected version
+        if pending_clash:
+            fix = CorrectedAnswer(question_id=pending_clash["conflicting_question_id"], corrected_text=clean)
+            return build([], resolution=ClashResolution(resolved=bool(clean), updated_answers=[fix] if clean else []),
+                         why="clash clarification")
+
+        # Scenario 2: a question back to us
+        if user_message.strip().endswith("?") or clean.startswith(CLARIFY_STARTS):
+            return build([], clar=True, why="counter-question")
+
         extracted = [_judge(current, clean)]
 
+        # Scenario 3: minutes mentioned while answering another question
         minutes = re.search(r"\d+\s*хв\w*|хв\w*\s*\d+", clean)  # "15 хвилин" or "хвилин 15"
         if minutes and current.q_type != "number":
             done = {a.question_id for a in answers if a.status in ("full", "skipped")}
@@ -88,17 +113,32 @@ class MockLLM:
             if target:
                 extracted.append(ExtractedAnswer(question_id=target.id, extracted_text=minutes.group(0),
                                                  is_complete=True, missing_info_hint=None, followup_question=None))
-        log.info("[mock] analyze_reply: %s", [(e.question_id, e.is_complete) for e in extracted])
-        return ReplyAnalysis(
-            reasoning="mock heuristics", is_clarification_question=False, clarification_reply=None,
-            rephrased_question=None, admin_note=None, extracted_answers=extracted,
-            contradiction=Contradiction(has_contradiction=False, conflicting_question_id=None,
-                                        previous_phrase=None, new_phrase=None, clarification_question=None),
-            clash_resolution=ClashResolution(resolved=False, updated_answers=[]),
-        )
 
+        # Scenario 4: explicit opposites only ("щодня" vs "майже не ходжу"), never "рідко" vs "щочетверга"
+        for a in answers:
+            if a.status not in ("full", "partial") or not a.answer_text:
+                continue
+            old = a.answer_text.lower()
+            for often, seldom in CONFLICTS:
+                hit_old = next((w for w in often | seldom if w in old), None)
+                if not hit_old:
+                    continue
+                opposite = seldom if hit_old in often else often
+                hit_new = next((w for w in opposite if w in clean), None)
+                if hit_new:
+                    c = Contradiction(has_contradiction=True, conflicting_question_id=a.question_id,
+                                      previous_phrase=a.answer_text, new_phrase=user_message.strip(),
+                                      clarification_question=None)
+                    return build(extracted, contradiction=c, why=f"contradiction {hit_old!r} vs {hit_new!r}")
+
+        return build(extracted, why=str([(e.question_id, e.is_complete) for e in extracted]))
+
+
+CLARIFY_STARTS = ("а що", "що мається", "що означає", "не зрозумів", "не зрозуміла", "а як", "а коли")
+CONFLICTS = [({"щодня", "кожен день", "постійно", "завжди"}, {"рідко", "майже не", "ніколи", "жодного разу"})]
 
 FILLERS = ["коротше", "чесно кажучи", "як би", "типу", "ну", "ееее", "еее", "ее", "ммм", "якось"]
+NUMBER_WORDS = ("п'ять", "десять", "п'ятнадцять", "двадцять", "тридцять", "сорок", "півгодини", "годину")
 DONT_KNOW = ("не знаю", "важко сказати", "немає думки")
 
 
@@ -113,7 +153,7 @@ def _judge(q: Question, clean: str) -> ExtractedAnswer:
     if any(d in clean for d in DONT_KNOW):
         complete = True
     elif q.q_type in ("number", "scale"):
-        complete = bool(re.search(r"\d", clean))
+        complete = bool(re.search(r"\d", clean)) or any(w in clean for w in NUMBER_WORDS)
     elif q.q_type == "yes_no":
         complete = bool(re.search(r"\b(так|ні|ага|ніт|yes|no)\b", clean))
     else:
