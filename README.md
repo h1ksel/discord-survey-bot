@@ -39,14 +39,18 @@ flowchart LR
     F --> H["/export<br/>.xlsx + .csv"]
 ```
 
-<p align="center">
-  <img src="docs/screenshots/01-survey-post.png" alt="Пост опитування" width="32%">
-  <img src="docs/screenshots/02-interview-thread.png" alt="Інтерв'ю" width="32%">
-  <img src="docs/screenshots/03-voice.png" alt="Голосове" width="32%">
-  <img src="docs/screenshots/04-followup.png" alt="Уточнення" width="32%">
-  <img src="docs/screenshots/05-summary.png" alt="/summary" width="32%">
-  <img src="docs/screenshots/06-excel-summary.png" alt="Excel" width="32%">
-</p>
+<details>
+<summary><b>Скриншоти</b> — пост, інтерв'ю, голосове, уточнення, звіт, Excel</summary>
+
+<table>
+  <tr><td width="34%"><b>Пост опитування</b><br><sub>кнопка «Пройти опитування»</sub></td><td><img src="docs/screenshots/01-survey-post.png" alt="Пост опитування"></td></tr>
+  <tr><td width="34%"><b>Інтерв'ю</b><br><sub>приватна гілка, питання по одному</sub></td><td><img src="docs/screenshots/02-interview-thread.png" alt="Інтерв'ю"></td></tr>
+  <tr><td width="34%"><b>Голосове</b><br><sub>«Я почув: …»</sub></td><td><img src="docs/screenshots/03-voice.png" alt="Голосове"></td></tr>
+  <tr><td width="34%"><b>Уточнення</b><br><sub>неповна відповідь → варіанти</sub></td><td><img src="docs/screenshots/04-followup.png" alt="Уточнення"></td></tr>
+  <tr><td width="34%"><b>/summary</b><br><sub>звіт з цифрами й цитатами</sub></td><td><img src="docs/screenshots/05-summary.png" alt="/summary"></td></tr>
+  <tr><td width="34%"><b>/export</b><br><sub>аркуш Excel «Підсумок»</sub></td><td><img src="docs/screenshots/06-excel-summary.png" alt="/export"></td></tr>
+</table>
+</details>
 
 ## Складні випадки
 
