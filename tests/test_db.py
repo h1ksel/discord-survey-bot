@@ -133,6 +133,16 @@ async def test_migration_adds_undo_column(tmp_path):
 
 
 async def test_guild_settings_upsert(db):
-    await db.save_guild_settings(10, 900, 1, 2)
-    await db.save_guild_settings(10, 901, 3, 4)  # second /setup run updates, no duplicate
+    await db.save_guild_settings(10, organizer_role_id=900, survey_channel_id=1)
+    await db.save_guild_settings(10, organizer_role_id=901, reports_channel_id=4)  # second /setup run updates, no duplicate
     assert await db.organizer_roles() == {10: 901}
+
+
+async def test_guild_settings_partial_update_keeps_other_columns(db):
+    assert await db.get_guild_settings(77) == {}
+    await db.save_guild_settings(77, organizer_role_id=1, reports_channel_id=5)
+    await db.save_guild_settings(77, questions_channel_id=6)
+    s = await db.get_guild_settings(77)
+    assert (s["organizer_role_id"], s["reports_channel_id"], s["questions_channel_id"]) == (1, 5, 6)
+    with pytest.raises(ValueError):
+        await db.save_guild_settings(77, bogus=1)

@@ -56,9 +56,12 @@ LAYOUT: tuple[CategorySpec, ...] = (
     CategorySpec("public", texts.SETUP_CAT_PUBLIC, {}, (
         ChannelSpec("surveys", texts.SETUP_CH_SURVEYS, texts.SETUP_CH_SURVEYS_TOPIC, _PUBLIC_POSTS),
         ChannelSpec("how", texts.SETUP_CH_HOW, texts.SETUP_CH_HOW_TOPIC, _READ_ONLY),
+        ChannelSpec("results", texts.SETUP_CH_RESULTS, texts.SETUP_CH_RESULTS_TOPIC, _READ_ONLY),
     )),
     CategorySpec("organizers", texts.SETUP_CAT_ORGANIZERS, _ORGANIZERS_ONLY, (
         ChannelSpec("admin", texts.SETUP_CH_ADMIN, texts.SETUP_CH_ADMIN_TOPIC, _ORGANIZERS_ONLY),
+        ChannelSpec("reports", texts.SETUP_CH_REPORTS, texts.SETUP_CH_REPORTS_TOPIC, _ORGANIZERS_ONLY),
+        ChannelSpec("questions", texts.SETUP_CH_QUESTIONS, texts.SETUP_CH_QUESTIONS_TOPIC, _ORGANIZERS_ONLY),
     )),
 )
 

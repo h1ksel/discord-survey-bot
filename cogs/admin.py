@@ -138,7 +138,7 @@ class AdminCog(commands.Cog):
             await interaction.followup.send(texts.SUMMARY_NO_ANSWERS.format(title=survey.title), ephemeral=True)
             return
         file = discord.File(io.BytesIO(report.markdown.encode("utf-8")), filename=f"pidsumok_{survey.id}.md")
-        await interaction.followup.send(report.short, file=file, ephemeral=True)
+        await self._deliver(interaction, report.short, file, texts.REPORT_DELIVERED)
 
     @summary_cmd.autocomplete("survey_id")
     async def _summary_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -164,13 +164,32 @@ class AdminCog(commands.Cog):
             return
         data, count = result
         anon_line = texts.EXPORT_ANON_LINE if survey.is_anonymous else texts.EXPORT_NOT_ANON_LINE
-        await interaction.followup.send(
-            texts.EXPORT_READY.format(title=survey.title, count=count, anon_line=anon_line),
-            file=discord.File(io.BytesIO(data), filename=f"opytuvannia_{survey.id}.csv"), ephemeral=True)
+        await self._deliver(interaction, texts.EXPORT_READY.format(title=survey.title, count=count, anon_line=anon_line),
+                            discord.File(io.BytesIO(data), filename=f"opytuvannia_{survey.id}.csv"),
+                            texts.EXPORT_DELIVERED)
 
     @export_cmd.autocomplete("survey_id")
     async def _export_autocomplete(self, interaction: discord.Interaction, current: str):
         return await self._published_choices(interaction, current)
+
+    async def _deliver(self, interaction: discord.Interaction, content: str, file: discord.File,
+                       delivered_text: str) -> None:
+        """Results go to #📊-підсумки (from /setup) so every organizer sees them in one place.
+        Without that channel, or if posting there fails, the admin gets them privately as before."""
+        settings = await self.bot.db.get_guild_settings(interaction.guild_id)
+        channel_id = settings.get("reports_channel_id")
+        channel = self.bot.get_channel(channel_id) if channel_id else None
+        if channel is not None:
+            try:
+                await channel.send(f"{content}\n-# {texts.REPORT_REQUESTED_BY.format(user=interaction.user.mention)}",
+                                   file=file)
+            except discord.HTTPException as exc:
+                log.warning("could not post to reports channel %s: %s", channel_id, exc)
+                file.reset()
+            else:  # posted: only a short confirmation here, never a second copy of the report
+                await interaction.followup.send(delivered_text.format(channel=channel.mention), ephemeral=True)
+                return
+        await interaction.followup.send(content, file=file, ephemeral=True)
 
     async def _published_choices(self, interaction: discord.Interaction, current: str):
         """Published and closed surveys (drafts have no answers)."""

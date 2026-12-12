@@ -226,7 +226,30 @@ class RespondentCog(commands.Cog):
                     result = await interview.handle_text(db, self.bot.llm, session, text)
             progress = await interview.question_progress(db, session.survey_id)
             await send_turn(message.channel, session, result, progress)
+        if result.admin_notes:
+            await self._forward_notes(session, result.admin_notes)
 
+
+    async def _forward_notes(self, session: Session, notes: list[tuple[int | None, str]]) -> None:
+        """Respondents' questions -> #📥-запитання-респондентів right away (best effort).
+        Anonymous surveys: no name. Without the channel the notes are only in /summary."""
+        db = self.bot.db
+        survey = await db.get_survey(session.survey_id)
+        if survey is None:
+            return
+        channel_id = (await db.get_guild_settings(survey.guild_id)).get("questions_channel_id")
+        channel = self.bot.get_channel(channel_id) if channel_id else None
+        if channel is None:
+            return
+        order = {q.id: q.order_index for q in await db.get_questions(survey.id)}
+        who = texts.NOTE_ANON if survey.is_anonymous else (session.username or texts.REPORT_UNKNOWN_NAME)
+        for qid, note in notes:
+            try:
+                await channel.send(texts.NOTE_FORWARD.format(title=survey.title, n=order.get(qid, "—"),
+                                                             note=note, who=who))
+            except discord.HTTPException as exc:
+                log.warning("could not forward note to %s: %s", channel_id, exc)
+                return
 
     async def _handle_voice(self, session: Session, att: discord.Attachment, mime: str) -> TurnResult:
         if att.size > audio.MAX_AUDIO_BYTES:  # don't even download it

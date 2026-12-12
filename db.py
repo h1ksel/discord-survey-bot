@@ -115,6 +115,9 @@ CREATE TABLE IF NOT EXISTS guild_settings (
     organizer_role_id   INTEGER,
     survey_channel_id   INTEGER,
     admin_channel_id    INTEGER,
+    results_channel_id  INTEGER,
+    reports_channel_id  INTEGER,
+    questions_channel_id INTEGER,
     updated_at          TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -137,6 +140,8 @@ _SESSION_UPDATABLE = {
     "status", "current_question_id", "rephrase_count", "pending_clash_json", "channel_id", "channel_type",
     "undo_json",
 }
+_GUILD_SETTINGS = {"organizer_role_id", "survey_channel_id", "admin_channel_id", "results_channel_id",
+                   "reports_channel_id", "questions_channel_id"}
 _ANSWER_UPDATABLE = {"answer_text", "status", "followup_count", "clash_count", "source"}
 
 
@@ -170,6 +175,11 @@ class Database:
             columns = {row["name"] for row in await cur.fetchall()}
         if "undo_json" not in columns:
             await conn.execute("ALTER TABLE sessions ADD COLUMN undo_json TEXT")
+        async with conn.execute("PRAGMA table_info(guild_settings)") as cur:
+            columns = {row["name"] for row in await cur.fetchall()}
+        for col in ("results_channel_id", "reports_channel_id", "questions_channel_id"):
+            if col not in columns:
+                await conn.execute(f"ALTER TABLE guild_settings ADD COLUMN {col} INTEGER")
 
     async def close(self) -> None:
         await self.conn.close()
@@ -384,16 +394,23 @@ class Database:
         return [(r["session_id"], r["question_id"], r["note"]) for r in rows]
 
     # ---------- guild settings (/setup) ----------
-    async def save_guild_settings(self, guild_id: int, organizer_role_id: int, survey_channel_id: int,
-                                  admin_channel_id: int) -> None:
+    async def save_guild_settings(self, guild_id: int, **values: int | None) -> None:
+        """Upsert: organizer_role_id and the channel ids created by /setup."""
+        bad = set(values) - _GUILD_SETTINGS
+        if bad:
+            raise ValueError(f"Unknown guild settings: {sorted(bad)}")
+        cols = ["guild_id", *values]
+        updates = ", ".join(f"{c} = excluded.{c}" for c in values)
         await self.conn.execute(
-            """INSERT INTO guild_settings (guild_id, organizer_role_id, survey_channel_id, admin_channel_id)
-               VALUES (?, ?, ?, ?)
-               ON CONFLICT(guild_id) DO UPDATE SET organizer_role_id = excluded.organizer_role_id,
-                   survey_channel_id = excluded.survey_channel_id, admin_channel_id = excluded.admin_channel_id,
-                   updated_at = datetime('now')""",
-            (guild_id, organizer_role_id, survey_channel_id, admin_channel_id))
+            f"""INSERT INTO guild_settings ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)})
+                ON CONFLICT(guild_id) DO UPDATE SET {updates}, updated_at = datetime('now')""",
+            (guild_id, *values.values()))
         await self.conn.commit()
+
+    async def get_guild_settings(self, guild_id: int) -> dict:
+        """All /setup settings of a guild ({} if /setup was never run)."""
+        row = await self._fetchone("SELECT * FROM guild_settings WHERE guild_id = ?", (guild_id,))
+        return dict(row) if row else {}
 
     async def organizer_roles(self) -> dict[int, int]:
         """guild_id -> organizer role id, for the in-memory admin check."""

@@ -121,7 +121,10 @@ async def apply_layout(bot: commands.Bot, guild: discord.Guild) -> str:
         except discord.HTTPException:
             lines.append(texts.SETUP_PIN_FAILED)
 
-    await bot.db.save_guild_settings(guild.id, role.id, channels["surveys"].id, channels["admin"].id)
+    await bot.db.save_guild_settings(
+        guild.id, organizer_role_id=role.id, survey_channel_id=channels["surveys"].id,
+        admin_channel_id=channels["admin"].id, results_channel_id=channels["results"].id,
+        reports_channel_id=channels["reports"].id, questions_channel_id=channels["questions"].id)
     bot.organizer_roles[guild.id] = role.id  # admin check works immediately, no restart
     log.info("/setup done in guild %s (role %s)", guild.id, role.id)
     return texts.SETUP_DONE.format(lines="\n".join(lines), role=role.name,
