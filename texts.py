@@ -225,6 +225,12 @@ REPORT_NOTES_H = "## Запитання респондентів до орган
 REPORT_FOOTER = "_Усі числа пораховано програмою, не ШІ. Цитати перевірено дослівно._"
 REPORT_NO_OVERALL = "_Загальний підсумок ШІ недоступний — дивіться розділи за питаннями._"
 
+REPORT_DELIVERED = "✅ Готово — звіт надіслано в {channel}."
+EXPORT_DELIVERED = "✅ Готово — файл надіслано в {channel}."
+REPORT_REQUESTED_BY = "Запит від {user}"
+NOTE_FORWARD = "📥 **«{title}»**, питання {n}:\n> {note}\n— {who}"
+NOTE_ANON = "анонімний респондент"
+
 # --- /export CSV ---
 EXPORT_DESCRIPTION = "Вивантажити всі відповіді опитування в CSV (відкривається в Excel / Numbers)"
 EXPORT_PARAM = "опитування"
@@ -254,6 +260,12 @@ SETUP_CH_SURVEYS = "📢-опитування"
 SETUP_CH_SURVEYS_TOPIC = "Тут з'являються опитування. Натисніть «Пройти опитування» — бот відкриє для вас приватну гілку."
 SETUP_CH_HOW = "ℹ️-як-це-працює"
 SETUP_CH_HOW_TOPIC = "Як проходити опитування: текстом або голосовими, «стоп», «пропустити», «назад»."
+SETUP_CH_RESULTS = "📣-результати"
+SETUP_CH_RESULTS_TOPIC = "Що змінилося за підсумками опитувань. Пишуть організатори — читайте й ставте реакції."
+SETUP_CH_REPORTS = "📊-підсумки"
+SETUP_CH_REPORTS_TOPIC = "Звіти /summary і файли /export — усі результати опитувань в одному місці."
+SETUP_CH_QUESTIONS = "📥-запитання-респондентів"
+SETUP_CH_QUESTIONS_TOPIC = "Запитання, які респонденти поставили під час інтерв'ю, — дослівно й одразу."
 SETUP_CH_ADMIN = "🛠-створення-опитувань"
 SETUP_CH_ADMIN_TOPIC = "Лише для організаторів: /survey, чернетки, /summary, /export."
 SETUP_WELCOME = (
