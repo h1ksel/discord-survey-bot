@@ -1,10 +1,12 @@
 """28 tricky Ukrainian replies (tests/cases_uk.json) through the real brain.
 
 Offline:  pytest tests/test_cases.py                (MockLLM, zero quota)
-Live:     MOCK_LLM=0 pytest -m live tests/test_cases.py -s   (Gemini, ~26 calls)
+Live:     MOCK_LLM=0 pytest -m live tests/test_cases.py -s   (Gemini, ~26 calls, ~2.5 min: throttled to the free-tier 15 req/min)
 """
+import asyncio
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -83,6 +85,32 @@ async def test_case_mock(case):
 
 load_dotenv()
 
+LIVE_GAP_S = 4.5      # free tier: 15 requests/min -> keep calls >= 4 s apart
+RATE_RETRY_WAIT_S = 30
+
+
+class ThrottledLLM:
+    """Test-only wrapper: spaces out live calls and retries once on 429."""
+
+    _last_call = 0.0
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def analyze_reply(self, *args, **kwargs):
+        from llm import LLMRateLimited
+
+        wait = ThrottledLLM._last_call + LIVE_GAP_S - time.monotonic()
+        if wait > 0:
+            await asyncio.sleep(wait)
+        try:
+            return await self.inner.analyze_reply(*args, **kwargs)
+        except LLMRateLimited:
+            await asyncio.sleep(RATE_RETRY_WAIT_S)
+            return await self.inner.analyze_reply(*args, **kwargs)
+        finally:
+            ThrottledLLM._last_call = time.monotonic()
+
 
 @pytest.mark.live
 @pytest.mark.skipif(os.getenv("MOCK_LLM", "1") != "0" or not os.getenv("GEMINI_API_KEY"),
@@ -92,6 +120,7 @@ load_dotenv()
 async def test_case_live(case):
     from llm import GeminiLLM
 
-    llm = GeminiLLM(os.environ["GEMINI_API_KEY"], os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"))
+    llm = ThrottledLLM(GeminiLLM(os.environ["GEMINI_API_KEY"],
+                                 os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")))
     result = await run_case(case, llm)
     print(f"\n[{case['id']}] {case['message']!r} -> {result.messages}")
