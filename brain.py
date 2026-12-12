@@ -241,8 +241,7 @@ def _handle_clarification(session: Session, cur: Question, analysis, questions, 
     result = TurnResult()
     if analysis.admin_note:
         result.admin_notes.append((cur.id, analysis.admin_note))
-    if analysis.clarification_reply:
-        result.messages.append(analysis.clarification_reply)
+    result.messages.append(analysis.clarification_reply or texts.CLARIFY_FALLBACK)
     if session.rephrase_count < MAX_REPHRASES:
         result.messages.append(analysis.rephrased_question or texts.REPHRASE_FALLBACK.format(question=cur.text))
         result.session_updates["rephrase_count"] = session.rephrase_count + 1
@@ -261,12 +260,14 @@ def _validated_clash(analysis, a_by_id: dict, q_by_id: dict, cur: Question) -> d
     c = analysis.contradiction
     if not c.has_contradiction or c.conflicting_question_id not in q_by_id:
         return None
+    if c.conflicting_question_id == cur.id:  # refining the current answer is not a clash
+        return None
     old = a_by_id.get(c.conflicting_question_id)
     if old is None or old.status not in ("full", "partial") or not old.answer_text:
         log.info("contradiction ignored: Q%s has no saved answer", c.conflicting_question_id)
         return None
     old_phrase = c.previous_phrase or ""
-    if old_phrase.lower() not in old.answer_text.lower():  # quote must really exist
+    if not old_phrase.strip() or old_phrase.lower() not in old.answer_text.lower():  # quote must really exist
         old_phrase = old.answer_text
     return {"conflicting_question_id": c.conflicting_question_id, "current_question_id": cur.id,
             "old_phrase": old_phrase.strip(), "new_phrase": (c.new_phrase or "").strip() or "—"}
