@@ -204,3 +204,27 @@ def test_question_message_shows_survey_topic():
     msg = brain.format_question(q, 5, "Черга в їдальні")
     assert "Черга в їдальні" in msg and "Питання 1 з 5" in msg and q.text in msg
     assert brain.format_question(q, 5) == texts.QUESTION_PROMPT.format(n=1, total=5, text=q.text)
+
+
+async def test_answer_only_to_other_question_reasks_current_without_followup():
+    """«хвилин 30» while on Q1 (frequency): Q2 is filled, Q1 is NOT touched and asked again."""
+    questions = [Question(1, 1, 1, "Як часто ви ходите в їдальню?", "g", "Названо частоту", "open", 2),
+                 Question(2, 1, 2, "Скільки хвилин стоїте в черзі?", "g", "Є число", "number", 2)]
+    answers = [Answer(q.id, 1, q.id, None, "unanswered", 0, 0, None, "") for q in questions]
+    session = Session(1, 1, 42, "u", 5, "thread", "in_progress", 1, 0, None, "", "")
+
+    class OnlyQ2:
+        async def analyze_reply(self, *a, **k):
+            return ReplyAnalysis(
+                reasoning="only q2", is_clarification_question=False, clarification_reply=None,
+                rephrased_question=None, admin_note=None,
+                extracted_answers=[ExtractedAnswer(question_id=2, extracted_text="30 хвилин", is_complete=True,
+                                                   missing_info_hint=None, followup_question=None)],
+                contradiction=Contradiction(has_contradiction=False, conflicting_question_id=None,
+                                            previous_phrase=None, new_phrase=None, clarification_question=None),
+                clash_resolution=ClashResolution(resolved=False, updated_answers=[]))
+
+    result = await brain.process_user_turn(None, questions, session, answers, "ну хвилин 30 десь", OnlyQ2())
+    assert [u.question_id for u in result.answer_updates] == [2]
+    assert result.next_question.id == 1
+    assert result.messages[-1] == texts.SLOT_ONLY_BACK.format(n=1)

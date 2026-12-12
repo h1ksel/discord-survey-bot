@@ -214,6 +214,13 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
             "answer_text": extracted_cur.extracted_text, "status": "full", "source": "direct"}))
         closed.add(cur.id)
         log.info("session #%d: Q%d complete", session.id, cur.order_index)
+    elif extracted_cur is None and any(u.changes.get("source") == "slot_fill" for u in result.answer_updates):
+        # The message answered only OTHER questions: nothing to save here, no follow-up spent,
+        # just say so and show the current question again.
+        result.messages.append(texts.SLOT_ONLY_BACK.format(n=cur.order_index))
+        result.next_question = cur
+        log.info("session #%d: only other questions answered -> re-ask Q%d", session.id, cur.order_index)
+        return result
     else:
         answer_text = extracted_cur.extracted_text if extracted_cur else text.strip()
         hint = extracted_cur.missing_info_hint if extracted_cur else "no answer to the current question"
