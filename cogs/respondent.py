@@ -1,0 +1,180 @@
+"""Respondent side: starting/resuming interviews and handling their messages.
+
+Discord I/O only; all decisions live in interview.py / brain.py.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import sqlite3
+from collections import defaultdict
+
+import discord
+from discord.ext import commands
+
+import interview
+import texts
+from brain import TurnResult
+from models import Session, Survey
+from permissions import should_ignore_author
+from views.interview_view import build_question_view
+
+log = logging.getLogger(__name__)
+
+# One lock per session: messages of the same person are processed strictly one by one
+# (important later when each turn waits for Gemini). One lock per user for the take button.
+_session_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+_user_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+# ---------- sending ----------
+async def send_turn(channel: discord.abc.Messageable, session: Session, result: TurnResult,
+                    total: int) -> None:
+    """Send the reply texts, then the next question with Skip/Stop buttons."""
+    for msg in result.messages:
+        await channel.send(msg)
+    if result.next_question:
+        await channel.send(interview.render_question(result.next_question, total),
+                           view=build_question_view(session.id, result.next_question.id))
+
+
+async def _session_channel(bot: commands.Bot, session: Session, user: discord.abc.User):
+    if session.channel_type == "dm":
+        return await user.create_dm()
+    return bot.get_channel(session.channel_id) or await bot.fetch_channel(session.channel_id)
+
+
+# ---------- take button ----------
+async def start_interview_from_button(interaction: discord.Interaction, survey_id: int) -> None:
+    bot = interaction.client
+    db = bot.db  # type: ignore[attr-defined]
+    user = interaction.user
+    await interaction.response.defer(ephemeral=True, thinking=True)
+
+    async with _user_locks[user.id]:  # double clicks must not create two sessions
+        entry = await interview.check_entry(db, survey_id, user.id)
+        if entry.kind in ("not_active", "closed", "completed"):
+            msg = {"not_active": texts.TAKE_NOT_ACTIVE, "closed": texts.TAKE_CLOSED,
+                   "completed": texts.TAKE_ALREADY_DONE}[entry.kind]
+            await interaction.followup.send(msg, ephemeral=True)
+            return
+        if entry.kind == "busy":
+            await interaction.followup.send(texts.TAKE_BUSY.format(title=entry.busy_with.title), ephemeral=True)
+            return
+
+        total = await interview.question_total(db, survey_id)
+        if entry.kind == "resume":
+            try:
+                channel = await _session_channel(bot, entry.session, user)
+                result = await interview.resume(db, entry.session)
+                await send_turn(channel, entry.session, result, total)
+            except discord.HTTPException as exc:
+                log.warning("resume of session #%d failed: %s", entry.session.id, exc)
+                await interaction.followup.send(texts.TAKE_FAILED, ephemeral=True)
+                return
+            await interaction.followup.send(texts.TAKE_RESUMED.format(channel=channel.jump_url
+                                            if hasattr(channel, "jump_url") else ""), ephemeral=True)
+            return
+
+        await _start_new(interaction, entry.survey, total)
+
+
+async def _start_new(interaction: discord.Interaction, survey: Survey, total: int) -> None:
+    """DM first; if DMs are closed -> private thread with only this user."""
+    bot, user = interaction.client, interaction.user
+    db = bot.db  # type: ignore[attr-defined]
+
+    channel, channel_type = None, "dm"
+    try:
+        channel = await user.create_dm()
+        await channel.send(interview.onboarding_text(survey, total, in_thread=False))
+    except discord.Forbidden:
+        log.info("DMs closed for %s -> private thread", user.id)
+        channel, channel_type = await _create_private_thread(bot, survey, user, total)
+    if channel is None:
+        await interaction.followup.send(texts.TAKE_FAILED, ephemeral=True)
+        return
+
+    try:
+        session, result = await interview.begin(db, survey, user.id, str(user), channel.id, channel_type)
+    except sqlite3.IntegrityError:  # session appeared meanwhile (should not happen with the lock)
+        await interaction.followup.send(texts.TAKE_ALREADY_DONE, ephemeral=True)
+        return
+    await send_turn(channel, session, result, total)
+
+    reply = texts.TAKE_SENT_DM if channel_type == "dm" else texts.TAKE_SENT_THREAD.format(thread=channel.mention)
+    await interaction.followup.send(reply, ephemeral=True)
+
+
+async def _create_private_thread(bot, survey: Survey, user, total: int):
+    try:
+        parent = bot.get_channel(survey.public_channel_id) or await bot.fetch_channel(survey.public_channel_id)
+        thread = await parent.create_thread(name=texts.THREAD_NAME.format(title=survey.title)[:100],
+                                            type=discord.ChannelType.private_thread, invitable=False)
+        await thread.add_user(user)
+        await thread.send(f"{user.mention}\n" + interview.onboarding_text(survey, total, in_thread=True))
+        return thread, "thread"
+    except discord.HTTPException as exc:
+        log.warning("private thread for survey #%d failed: %s", survey.id, exc)
+        return None, "thread"
+
+
+# ---------- Skip / Stop buttons ----------
+async def handle_interview_button(interaction: discord.Interaction, action: str,
+                                  session_id: int, question_id: int) -> None:
+    db = interaction.client.db  # type: ignore[attr-defined]
+    async with _session_locks[session_id]:
+        session = await db.get_session_by_id(session_id)
+        if session is None or session.user_id != interaction.user.id:
+            await interaction.response.send_message(texts.NOT_YOUR_SESSION, ephemeral=True)
+            return
+        if session.status != "in_progress" or session.current_question_id != question_id:
+            await interaction.response.send_message(texts.STALE_BUTTON, ephemeral=True)
+            return
+        await interaction.response.edit_message(view=None)  # remove buttons from this question
+        result = await interview.handle_button(db, session, action)
+        total = await interview.question_total(db, session.survey_id)
+        await send_turn(interaction.channel, session, result, total)
+
+
+# ---------- respondent messages ----------
+def _is_voice(message: discord.Message) -> bool:
+    if message.flags.voice:
+        return True
+    return any((a.content_type or "").startswith("audio/") for a in message.attachments)
+
+
+class RespondentCog(commands.Cog):
+    def __init__(self, bot: commands.Bot) -> None:
+        self.bot = bot
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message) -> None:
+        if should_ignore_author(message.author):
+            return
+        # Interviews live only in DMs and in our private threads.
+        if message.guild is not None and not isinstance(message.channel, discord.Thread):
+            return
+        db = self.bot.db
+        session = await db.get_active_session_in_channel(message.channel.id)
+        if session is None or session.user_id != message.author.id:
+            return  # not an interview channel, or someone else wrote in it
+
+        if _is_voice(message):
+            await message.channel.send(texts.VOICE_COMING_SOON)  # step 6
+            return
+        text = message.content.strip()
+        if not text:
+            return
+
+        async with _session_locks[session.id]:
+            session = await db.get_session_by_id(session.id)  # fresh state after waiting for the lock
+            if session.status != "in_progress":
+                return
+            result = await interview.handle_text(db, session, text)
+            total = await interview.question_total(db, session.survey_id)
+            await send_turn(message.channel, session, result, total)
+
+
+async def setup(bot: commands.Bot) -> None:
+    await bot.add_cog(RespondentCog(bot))

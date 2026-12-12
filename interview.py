@@ -1,0 +1,134 @@
+"""Interview service: glue between brain (decisions) and db (state). No Discord.
+
+The cog calls these functions and only sends the resulting messages.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+import brain
+import texts
+from brain import TurnResult
+from db import Database
+from models import Question, Session, Survey
+
+log = logging.getLogger(__name__)
+
+MINUTES_PER_QUESTION = 1.5
+
+
+@dataclass
+class Entry:
+    """What should happen when a user clicks 'Пройти опитування'."""
+    kind: str  # not_active | closed | completed | busy | resume | new
+    survey: Survey | None = None
+    session: Session | None = None
+    busy_with: Survey | None = None
+
+
+async def check_entry(db: Database, survey_id: int, user_id: int) -> Entry:
+    survey = await db.get_survey(survey_id)
+    if survey is None or survey.status == "draft":
+        return Entry("not_active", survey)
+    if survey.status == "closed":
+        return Entry("closed", survey)
+    session = await db.get_session(survey_id, user_id)
+    if session and session.status == "completed":
+        return Entry("completed", survey, session)
+    other = await db.get_user_active_dm_session(user_id)
+    if other and other.survey_id != survey_id:
+        return Entry("busy", survey, session, busy_with=await db.get_survey(other.survey_id))
+    if session:  # in_progress or stopped -> continue where they left off
+        return Entry("resume", survey, session)
+    return Entry("new", survey)
+
+
+def onboarding_text(survey: Survey, question_count: int, in_thread: bool) -> str:
+    minutes = max(2, round(question_count * MINUTES_PER_QUESTION))
+    text = texts.ONBOARDING.format(
+        title=survey.title, count=question_count, minutes=minutes,
+        anon_line=texts.ONBOARDING_ANON if survey.is_anonymous else texts.ONBOARDING_NOT_ANON)
+    return f"{texts.THREAD_NOTICE}\n\n{text}" if in_thread else text
+
+
+async def begin(db: Database, survey: Survey, user_id: int, username: str,
+                channel_id: int, channel_type: str) -> tuple[Session, TurnResult]:
+    """Create the session and pick the first question."""
+    session = await db.create_session(survey_id=survey.id, user_id=user_id, username=username,
+                                      channel_id=channel_id, channel_type=channel_type)
+    questions = await db.get_questions(survey.id)
+    result = brain.start(questions, await db.get_answers(session.id))
+    await _apply(db, session, result)
+    log.info("session #%d started (survey #%d, %s)", session.id, survey.id, channel_type)
+    return await db.get_session_by_id(session.id), result  # fresh: current_question_id is set
+
+
+async def resume(db: Database, session: Session) -> TurnResult:
+    """Re-ask the current question (also re-activates a stopped session)."""
+    if session.status == "stopped":
+        await db.update_session(session.id, status="in_progress")
+    questions = await db.get_questions(session.survey_id)
+    answers = await db.get_answers(session.id)
+    current = next((q for q in questions if q.id == session.current_question_id), None)
+    if current and current.id in {a.question_id for a in answers if a.status not in brain.DONE_STATUSES}:
+        result = TurnResult(next_question=current)
+    else:
+        result = brain.start(questions, answers)
+    result.messages.insert(0, texts.RESUME)
+    await _apply(db, session, result)
+    return result
+
+
+async def handle_text(db: Database, session: Session, text: str, via: str = "text") -> TurnResult:
+    """One respondent message -> brain -> saved state."""
+    survey = await db.get_survey(session.survey_id)
+    await db.log_message(session.id, "user", via, text)
+    if survey is None or survey.status != "active":
+        result = TurnResult(messages=[texts.SURVEY_CLOSED_MIDWAY])
+        await _log_bot(db, session, result)
+        return result
+    questions = await db.get_questions(session.survey_id)
+    answers = await db.get_answers(session.id)
+    result = await brain.process_user_turn(survey, questions, session, answers, text)
+    await _apply(db, session, result)
+    return result
+
+
+async def handle_button(db: Database, session: Session, action: str) -> TurnResult:
+    """Skip/Stop buttons: same fast path as the words, no LLM."""
+    survey = await db.get_survey(session.survey_id)
+    if survey is None or survey.status != "active":
+        return TurnResult(messages=[texts.SURVEY_CLOSED_MIDWAY])
+    await db.log_message(session.id, "user", "text", f"[{action}]")
+    if action == "stop":
+        result = brain.process_stop()
+    else:
+        questions = await db.get_questions(session.survey_id)
+        result = brain.process_skip(questions, session, await db.get_answers(session.id))
+    await _apply(db, session, result)
+    return result
+
+
+async def question_total(db: Database, survey_id: int) -> int:
+    return len(await db.get_questions(survey_id))
+
+
+# ---------- internals ----------
+async def _apply(db: Database, session: Session, result: TurnResult) -> None:
+    for upd in result.answer_updates:
+        await db.update_answer(session.id, upd.question_id, **upd.changes)
+    if result.session_updates:
+        await db.update_session(session.id, **result.session_updates)
+    await _log_bot(db, session, result)
+
+
+async def _log_bot(db: Database, session: Session, result: TurnResult) -> None:
+    for msg in result.messages:
+        await db.log_message(session.id, "bot", "text", msg)
+    if result.next_question:
+        await db.log_message(session.id, "bot", "text", result.next_question.text)
+
+
+def render_question(q: Question, total: int) -> str:
+    return brain.format_question(q, total)

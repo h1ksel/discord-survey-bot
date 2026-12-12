@@ -11,11 +11,12 @@ from db import Database
 from llm import LLM, create_llm
 from permissions import should_ignore_author
 from views.draft_view import ClarifyButton, DraftButton
+from views.interview_view import InterviewButton
 from views.public_view import TakeSurveyButton
 
 log = logging.getLogger(__name__)
 
-COGS = ["cogs.admin"]
+COGS = ["cogs.admin", "cogs.respondent"]
 
 
 def build_intents() -> discord.Intents:
@@ -40,7 +41,7 @@ class SurveyBot(commands.Bot):
         log.info("Database ready: %s", self.config.db_path)
 
         # Persistent buttons: rebuilt from custom_id after every restart.
-        self.add_dynamic_items(DraftButton, ClarifyButton, TakeSurveyButton)
+        self.add_dynamic_items(DraftButton, ClarifyButton, TakeSurveyButton, InterviewButton)
 
         for cog in COGS:
             await self.load_extension(cog)

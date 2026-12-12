@@ -50,12 +50,7 @@ class TakeSurveyButton(discord.ui.DynamicItem[discord.ui.Button], template=r"tak
         return cls(int(match["sid"]), item.label or texts.BTN_TAKE)
 
     async def callback(self, interaction: discord.Interaction) -> None:
-        """Respondents may click this: no admin check. Status is checked in code."""
-        survey = await interaction.client.db.get_survey(self.survey_id)  # type: ignore[attr-defined]
-        if survey is None or survey.status == "draft":
-            msg = texts.TAKE_NOT_ACTIVE
-        elif survey.status == "closed":
-            msg = texts.TAKE_CLOSED
-        else:
-            msg = texts.TAKE_COMING_SOON  # step 4: start/resume the interview here
-        await interaction.response.send_message(msg, ephemeral=True)
+        """Respondents click this: no admin check; status is checked in interview.check_entry."""
+        from cogs.respondent import start_interview_from_button  # avoid import cycle
+
+        await start_interview_from_button(interaction, self.survey_id)
