@@ -121,8 +121,16 @@ async def handle_button(db: Database, session: Session, action: str) -> TurnResu
     return result
 
 
-async def question_total(db: Database, survey_id: int) -> int:
-    return len(await db.get_questions(survey_id))
+@dataclass(frozen=True)
+class Progress:
+    """What every question message shows: survey title and question count."""
+    title: str
+    total: int
+
+
+async def question_progress(db: Database, survey_id: int) -> Progress:
+    survey = await db.get_survey(survey_id)
+    return Progress(title=survey.title if survey else "", total=len(await db.get_questions(survey_id)))
 
 
 # ---------- internals ----------
@@ -143,5 +151,5 @@ async def _log_bot(db: Database, session: Session, result: TurnResult) -> None:
         await db.log_message(session.id, "bot", "text", result.next_question.text)
 
 
-def render_question(q: Question, total: int) -> str:
-    return brain.format_question(q, total)
+def render_question(q: Question, progress: Progress) -> str:
+    return brain.format_question(q, progress.total, progress.title)

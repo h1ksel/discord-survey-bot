@@ -104,3 +104,11 @@ async def test_cannot_close_draft_or_other_guild(db):
     assert err == drafts.ERR_NOT_ACTIVE
     _, err = await drafts.close(db, out.survey.id, guild_id=999)
     assert err == drafts.ERR_NOT_FOUND
+
+
+async def test_mock_questions_name_the_topic():
+    from mock_llm import MockLLM
+    draft = await MockLLM().generate_survey("Черга в їдальні на великій перерві. Студенти скаржаться.")
+    for q in draft.questions:
+        assert "Черга в їдальні на великій перерві" in q.text
+        assert "з цим" not in q.text

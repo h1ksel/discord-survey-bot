@@ -104,6 +104,7 @@ EDIT_PLACEHOLDER = "Наприклад: друге питання конкрет
 
 # --- interview ---
 QUESTION_PROMPT = "**Питання {n} з {total}.** {text}"
+QUESTION_TOPIC = "-# 📋 Опитування: {title}"
 ONBOARDING = (
     "Вітаю! 👋 Це опитування **«{title}»**.\n{intro}\n\n"
     "• Питань: **{count}**, займе приблизно **{minutes} хв**.\n"

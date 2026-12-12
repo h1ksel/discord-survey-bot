@@ -33,6 +33,8 @@ STEP 2 — DESIGN (only if sufficient): needs_clarification=false, produce 4 to 
   щоб обрати, як її скоротити."). Do not reveal a preferred answer.
 - Questions must be self-explanatory for someone who did NOT read the admin material: name the
   subject explicitly (bad: "Як часто ви з цим стикаєтеся?"; good: "Як часто ви обідаєте в їдальні?").
+  Never use pronouns that point outside the question ("це", "з цим", "там", "такі"): each question
+  is read alone, one message at a time.
 - detected_audience / detected_decision_goal: what you understood, or null.
 
 LANGUAGE: every text field (title, questions, goals, criteria, notes, clarification questions) MUST be

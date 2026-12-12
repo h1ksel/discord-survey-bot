@@ -29,12 +29,12 @@ _user_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 # ---------- sending ----------
 async def send_turn(channel: discord.abc.Messageable, session: Session, result: TurnResult,
-                    total: int) -> None:
+                    progress: interview.Progress) -> None:
     """Send the reply texts, then the next question with Skip/Stop buttons."""
     for msg in result.messages:
         await channel.send(msg)
     if result.next_question:
-        await channel.send(interview.render_question(result.next_question, total),
+        await channel.send(interview.render_question(result.next_question, progress),
                            view=build_question_view(session.id, result.next_question.id))
 
 
@@ -62,12 +62,12 @@ async def start_interview_from_button(interaction: discord.Interaction, survey_i
             await interaction.followup.send(texts.TAKE_BUSY.format(title=entry.busy_with.title), ephemeral=True)
             return
 
-        total = await interview.question_total(db, survey_id)
+        progress = await interview.question_progress(db, survey_id)
         if entry.kind == "resume":
             try:
                 channel = await _session_channel(bot, entry.session, user)
                 result = await interview.resume(db, entry.session)
-                await send_turn(channel, entry.session, result, total)
+                await send_turn(channel, entry.session, result, progress)
             except discord.HTTPException as exc:
                 log.warning("resume of session #%d failed: %s", entry.session.id, exc)
                 await interaction.followup.send(texts.TAKE_FAILED, ephemeral=True)
@@ -76,12 +76,13 @@ async def start_interview_from_button(interaction: discord.Interaction, survey_i
                                             if hasattr(channel, "jump_url") else ""), ephemeral=True)
             return
 
-        await _start_new(interaction, entry.survey, total)
+        await _start_new(interaction, entry.survey, progress)
 
 
-async def _start_new(interaction: discord.Interaction, survey: Survey, total: int) -> None:
+async def _start_new(interaction: discord.Interaction, survey: Survey, progress: interview.Progress) -> None:
     """Open the interview where INTERVIEW_MODE says (thread by default); the other place is the fallback."""
     bot, user = interaction.client, interaction.user
+    total = progress.total
     db = bot.db  # type: ignore[attr-defined]
 
     order = ["thread", "dm"] if bot.config.interview_mode == "thread" else ["dm", "thread"]
@@ -102,7 +103,7 @@ async def _start_new(interaction: discord.Interaction, survey: Survey, total: in
     except sqlite3.IntegrityError:  # session appeared meanwhile (should not happen with the lock)
         await interaction.followup.send(texts.TAKE_ALREADY_DONE, ephemeral=True)
         return
-    await send_turn(channel, session, result, total)
+    await send_turn(channel, session, result, progress)
 
     reply = texts.TAKE_SENT_DM if channel_type == "dm" else texts.TAKE_SENT_THREAD.format(thread=channel.mention)
     await interaction.followup.send(reply, ephemeral=True)
@@ -152,8 +153,8 @@ async def handle_interview_button(interaction: discord.Interaction, action: str,
             return
         await interaction.response.edit_message(view=None)  # remove buttons from this question
         result = await interview.handle_button(db, session, action)
-        total = await interview.question_total(db, session.survey_id)
-        await send_turn(interaction.channel, session, result, total)
+        progress = await interview.question_progress(db, session.survey_id)
+        await send_turn(interaction.channel, session, result, progress)
 
 
 # ---------- respondent messages ----------
@@ -192,8 +193,8 @@ class RespondentCog(commands.Cog):
                 return
             async with message.channel.typing():  # "бот друкує…" while Gemini thinks
                 result = await interview.handle_text(db, self.bot.llm, session, text)
-            total = await interview.question_total(db, session.survey_id)
-            await send_turn(message.channel, session, result, total)
+            progress = await interview.question_progress(db, session.survey_id)
+            await send_turn(message.channel, session, result, progress)
 
 
 async def setup(bot: commands.Bot) -> None:
