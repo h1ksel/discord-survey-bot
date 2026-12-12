@@ -1,0 +1,16 @@
+# systemd unit template; deploy/install.sh replaces __USER__ and __DIR__.
+[Unit]
+Description=Discord survey bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=__USER__
+WorkingDirectory=__DIR__
+ExecStart=__DIR__/.venv/bin/python main.py
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

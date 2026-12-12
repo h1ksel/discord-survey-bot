@@ -74,4 +74,4 @@ flowchart LR
 | `/export` | адмін | `.xlsx` + `.csv` у `#підсумки` |
 | `/close` | адмін | Закрити опитування |
 
-Встановлення: [docs/SETUP.md](docs/SETUP.md) · Деталі й архітектура: [docs/DETAILS.md](docs/DETAILS.md)
+Встановлення: [docs/SETUP.md](docs/SETUP.md) · Хостинг 24/7: [docs/DEPLOY.md](docs/DEPLOY.md) · Деталі й архітектура: [docs/DETAILS.md](docs/DETAILS.md)
