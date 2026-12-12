@@ -12,6 +12,7 @@ import logging
 from collections import Counter
 from dataclasses import dataclass, field
 
+import answer_values
 import texts
 from db import Database
 from llm import LLM
@@ -68,6 +69,35 @@ def compute_stats(sessions: list[Session], questions: list[Question], answers: l
     return stats
 
 
+# ---------- concrete values for number / scale / yes_no questions (pure Python) ----------
+def _round(x: float) -> float | int:
+    r = round(x, 1)
+    return int(r) if r == int(r) else r
+
+
+def question_facts(question: Question, answers: list[Answer]) -> dict | None:
+    """Exact values computed by code; shown in the report and given to the LLM as ground truth."""
+    items = [a.answer_text for a in text_answers(question, answers)]
+    if not items:
+        return None
+    if question.q_type == "yes_no":
+        return {"kind": "yes_no", "counts": answer_values.yes_no_counts(items)}
+    if question.q_type not in ("number", "scale"):
+        return None
+    nv = answer_values.numeric_values(question.q_type, question.text, items)
+    stats = nv.stats()
+    bounds = answer_values.scale_bounds(question.text) or ((1, 5) if question.q_type == "scale" else None)
+    return {
+        "kind": question.q_type,
+        "unit": "min" if nv.minutes else "",
+        "scale": list(bounds) if question.q_type == "scale" and bounds else None,
+        "values": [_round(v) for v in nv.values],
+        "stats": {k: _round(v) for k, v in stats.items()} if stats else None,
+        "anomalies": [{"answer": a.text, "value": _round(a.value), "reason": a.reason} for a in nv.anomalies],
+        "unparsed": nv.unparsed,
+    }
+
+
 # ---------- LLM payloads (anonymous by construction) ----------
 def text_answers(question: Question, answers: list[Answer]) -> list[Answer]:
     return [a for a in answers if a.question_id == question.id and a.status in TEXT_STATUSES
@@ -81,13 +111,14 @@ def question_payload(survey: Survey, question: Question, answers: list[Answer]) 
         return None
     return {
         "survey_title": survey.title,
-        "question": {"id": question.id, "text": question.text, "goal": question.goal},
+        "question": {"id": question.id, "text": question.text, "goal": question.goal, "q_type": question.q_type},
         "answers": [{"answer_id": a.id, "text": a.answer_text[:MAX_ANSWER_CHARS]} for a in items],
+        "computed_stats": question_facts(question, answers),
     }
 
 
 def overall_payload(survey: Survey, stats: SurveyStats, questions: list[Question],
-                    summaries: dict[int, QuestionSummary]) -> dict:
+                    summaries: dict[int, QuestionSummary], facts: dict[int, dict | None]) -> dict:
     return {
         "survey_title": survey.title,
         "decision_goal": survey.decision_goal or "",
@@ -98,6 +129,7 @@ def overall_payload(survey: Survey, stats: SurveyStats, questions: list[Question
             "skipped": stats.questions[q.id].skipped,
             "key_findings": s.key_findings,
             "themes": [{"theme": t.theme, "answers": len(t.supporting_answer_ids)} for t in s.themes],
+            "computed_stats": facts.get(q.id),
             "disagreements": s.disagreements,
             "open_issues": s.open_issues,
         } for q in questions if (s := summaries.get(q.id))],
@@ -154,12 +186,13 @@ async def build_report(db: Database, llm: LLM, survey: Survey) -> Report | None:
             continue
         summaries[q.id] = verify(result, {a["answer_id"]: a["text"] for a in payload["answers"]})
 
-    overall = await llm.summarize_overall(overall_payload(survey, stats, questions, summaries)) \
+    facts = {q.id: question_facts(q, answers) for q in questions}
+    overall = await llm.summarize_overall(overall_payload(survey, stats, questions, summaries, facts)) \
         if summaries else None  # reduce
     notes = [note for _, _, note in await db.get_notes(survey.id)]
     log.info("summary for survey #%d: %d sessions, %d/%d questions summarised",
              survey.id, stats.started, len(summaries), len(questions))
-    return Report(markdown=render_markdown(survey, stats, questions, summaries, overall, notes, attempted),
+    return Report(markdown=render_markdown(survey, stats, questions, summaries, overall, notes, attempted, facts),
                   short=render_short(survey, stats, overall))
 
 
@@ -175,7 +208,7 @@ def _section(title: str, lines: list[str]) -> list[str]:
 
 def render_markdown(survey: Survey, stats: SurveyStats, questions: list[Question],
                     summaries: dict[int, QuestionSummary], overall: OverallSummary | None,
-                    notes: list[str], attempted: set[int]) -> str:
+                    notes: list[str], attempted: set[int], facts: dict[int, dict | None]) -> str:
     out = [texts.REPORT_TITLE.format(title=survey.title),
            texts.REPORT_META.format(status=texts.REPORT_STATUS.get(survey.status, survey.status),
                                     anon=texts.REPORT_YES if survey.is_anonymous else texts.REPORT_NO,
@@ -187,6 +220,7 @@ def render_markdown(survey: Survey, stats: SurveyStats, questions: list[Question
         out += [texts.REPORT_QUESTION_H.format(n=q.order_index, text=q.text),
                 texts.REPORT_QUESTION_STATS.format(answered=qs.answered, full=qs.full, partial=qs.partial,
                                                    skipped=qs.skipped, unanswered=qs.unanswered), ""]
+        out += _section(texts.REPORT_NUMBERS_H, render_facts(facts.get(q.id)))
         s = summaries.get(q.id)
         if s is None:
             out += [texts.REPORT_AI_FAILED if q.id in attempted else texts.REPORT_NO_TEXT, ""]
@@ -203,6 +237,37 @@ def render_markdown(survey: Survey, stats: SurveyStats, questions: list[Question
     out += _section(texts.REPORT_NOTES_H, [f"- {n}" for n in notes])
     out.append(texts.REPORT_FOOTER)
     return "\n".join(out) + "\n"
+
+
+def render_facts(f: dict | None) -> list[str]:
+    """Lines of the «Цифри» block. Every number here comes from question_facts()."""
+    if not f:
+        return []
+    if f["kind"] == "yes_no":
+        return [texts.REPORT_YES_NO.format(**f["counts"])]
+    unit = texts.REPORT_UNIT_MIN if f["unit"] == "min" else ""
+    lines = []
+    if f["values"]:
+        lines.append(texts.REPORT_NUM_VALUES.format(values=", ".join(f"{v}{unit}" for v in f["values"])))
+    if f["stats"] and f["stats"]["n"] > 1:
+        st = f["stats"]
+        lines.append(texts.REPORT_NUM_STATS.format(min=f"{st['min']}{unit}", max=f"{st['max']}{unit}",
+                                                   mean=f"{st['mean']}{unit}", median=f"{st['median']}{unit}",
+                                                   n=st["n"]))
+    if f["kind"] == "scale" and f["scale"]:
+        lo, hi = f["scale"]
+        if hi - lo <= 10:
+            dist = " · ".join(f"{k}: {sum(1 for v in f['values'] if v == k)}" for k in range(lo, hi + 1))
+            lines.append(texts.REPORT_SCALE_DIST.format(dist=dist))
+    if f["anomalies"]:
+        lo, hi = f["scale"] or (None, None)
+        items = "; ".join(texts.REPORT_ANOMALY.format(
+            answer=a["answer"], value=f"{a['value']}{unit}",
+            reason=texts.ANOMALY_REASONS[a["reason"]].format(lo=lo, hi=hi)) for a in f["anomalies"])
+        lines.append(texts.REPORT_ANOMALIES.format(items=items))
+    if f["unparsed"]:
+        lines.append(texts.REPORT_UNPARSED.format(n=f["unparsed"]))
+    return lines
 
 
 def render_short(survey: Survey, stats: SurveyStats, overall: OverallSummary | None) -> str:

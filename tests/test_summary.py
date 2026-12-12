@@ -99,3 +99,33 @@ async def test_failed_map_step_keeps_stats(db, active_survey):
     report = await summary.build_report(db, Broken(), active_survey)
     assert texts.REPORT_AI_FAILED in report.markdown and texts.REPORT_NO_OVERALL in report.markdown
     assert "Відповіли: **1**" in report.markdown
+
+
+async def test_report_shows_concrete_numbers_and_anomalies(db):
+    """The user's real case: «120000 секунд» and a score of 10 on a 1–5 scale."""
+    from models import NewQuestion
+    survey = await db.create_survey(title="Черга", raw_material="...", created_by=1, guild_id=10)
+    await db.replace_questions(survey.id, [
+        NewQuestion("Скільки часу ви стоїте в черзі?", "час", "Є число", "number"),
+        NewQuestion("Чи встигаєте поїсти?", "час", "так/ні", "yes_no"),
+        NewQuestion("Оцініть обслуговування за шкалою від 1 до 5", "оцінка", "1-5", "scale"),
+    ])
+    await db.update_survey(survey.id, status="active")
+    survey = await db.get_survey(survey.id)
+    qs = await db.get_questions(survey.id)
+    for uid, replies in ((1, ["120000 секунд", "Іноді не вистачає часу", "10"]),
+                         (2, ["Хвилин тридцять", "Ні, не встигаю", "4"])):
+        session = await db.create_session(survey_id=survey.id, user_id=uid, username="u",
+                                          channel_id=uid, channel_type="thread")
+        for q, text in zip(qs, replies):
+            await db.update_answer(session.id, q.id, answer_text=text, status="full", source="direct")
+
+    spy = SpyLLM()
+    md = (await summary.build_report(db, spy, survey)).markdown
+    assert "- Значення: 30 хв" in md
+    assert "«120000 секунд» → 2000 хв (понад добу" in md
+    assert "Так: 0 · Ні: 1 · Частково: 1 · Інше/неоднозначно: 0" in md
+    assert "«10» → 10 (поза шкалою 1–5)" in md
+    assert "1: 0 · 2: 0 · 3: 0 · 4: 1 · 5: 0" in md
+    q1_payload = spy.payloads[0]
+    assert q1_payload["computed_stats"]["values"] == [30] and q1_payload["computed_stats"]["anomalies"]

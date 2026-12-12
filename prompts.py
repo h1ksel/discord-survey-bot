@@ -126,13 +126,23 @@ Return ONLY JSON matching the schema.
 SUMMARIZE_QUESTION = """\
 You analyse respondents' answers to ONE survey question for the survey admin (map step).
 
-INPUT (JSON): the survey title, the question (text, goal), and answers as [{answer_id, text}].
+INPUT (JSON): the survey title, the question (text, goal, q_type), answers as [{answer_id, text}],
+and computed_stats (may be null): exact values computed by code for number / scale / yes_no questions
+(valid values, min/max/mean/median, counts, anomalies excluded from statistics).
 Answers are anonymous; never guess who wrote what.
+
+BE CONCRETE. The admin needs facts, not impressions:
+- FORBIDDEN: vague phrases like «відповіді різняться», «думки розділилися», «різна частота»,
+  «оцінки варіюються» unless the same sentence says HOW: name the actual values or quote answers
+  (good: «Двоє ходять щодня, один — раз на тиждень»; «оцінки: 4 і 10 (10 — поза шкалою)»).
+- When computed_stats is present, build findings on those exact values (median, range, counts).
+  Anomalies listed there are probably jokes or typos: mention them as anomalies, never as real data.
+- Numbers: repeat only numbers that literally appear in computed_stats or in the answers.
+  Never calculate anything yourself (no sums, averages, percentages, conversions).
 
 Return:
 - question_id: copy from input.
-- key_findings: 2-4 short neutral findings. NO numbers, counts or percentages (Python counts them).
-  Use words like "більшість", "частина", "окремі респонденти" only if clearly supported.
+- key_findings: 2-4 short, neutral, concrete findings (see BE CONCRETE).
 - themes: recurring themes; supporting_answer_ids = ids of answers that mention the theme
   (only ids from the input; one answer may support several themes). Do not output counts.
 - disagreements: where respondents clearly disagree (or []).
@@ -149,11 +159,14 @@ SUMMARIZE_OVERALL = """\
 You write the final summary of a survey for its admin (reduce step).
 
 INPUT (JSON): survey title, decision goal (may be empty), Python-computed statistics, and
-per-question summaries (findings, themes with answer counts, disagreements, open issues).
+per-question summaries (findings, themes with answer counts, computed_stats, disagreements, open issues).
+
+BE CONCRETE: name actual values (e.g. «медіана очікування — 30 хв») instead of «час різниться».
+Anomalies in computed_stats are jokes or typos: do not base conclusions on them.
 
 Return:
 - executive_summary: 3-5 neutral sentences: what respondents said and what it means for the decision.
-  You may repeat numbers ONLY exactly as given in the statistics; never compute new ones.
+  You may repeat numbers ONLY exactly as given in the input; never compute new ones.
 - recommendations: 2-4 concrete, actionable next steps grounded in the findings.
 
 LANGUAGE: natural Ukrainian. Return ONLY JSON matching the schema.
