@@ -168,7 +168,7 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
 
     # ---- Scenario 2: counter-question / misunderstanding -> save nothing ----
     if analysis.is_clarification_question:
-        return _handle_clarification(session, cur, analysis, questions, answers)
+        return _handle_clarification(session, cur, analysis, questions, answers, text)
 
     result = TurnResult()
     closed: set[int] = set()  # questions completed by this message
@@ -249,11 +249,14 @@ async def process_user_turn(survey: Survey, questions: list[Question], session: 
 
 
 # ---------- Scenario 2 & 4 helpers ----------
-def _handle_clarification(session: Session, cur: Question, analysis, questions, answers) -> TurnResult:
-    """Answer the counter-question, rephrase, save NOTHING; cap rephrases at MAX_REPHRASES."""
+def _handle_clarification(session: Session, cur: Question, analysis, questions, answers,
+                          text: str) -> TurnResult:
+    """Answer the counter-question, rephrase, save NOTHING; cap rephrases at MAX_REPHRASES.
+
+    The note for the admin is the respondent's own words (verbatim), never the model's paraphrase.
+    """
     result = TurnResult()
-    if analysis.admin_note:
-        result.admin_notes.append((cur.id, analysis.admin_note))
+    result.admin_notes.append((cur.id, " ".join(text.split())))
     result.messages.append(analysis.clarification_reply or texts.CLARIFY_FALLBACK)
     if session.rephrase_count < MAX_REPHRASES:
         result.messages.append(analysis.rephrased_question or texts.REPHRASE_FALLBACK.format(question=cur.text))
