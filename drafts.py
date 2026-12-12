@@ -1,4 +1,4 @@
-"""Draft lifecycle logic: generate, clarify, regenerate, edit.
+"""Survey lifecycle logic: generate, clarify, regenerate, edit, publish, close.
 
 Discord-free on purpose: cogs/views call these functions and only render the
 result. This makes the whole admin flow testable with MockLLM.
@@ -23,6 +23,11 @@ ERR_LLM_FAILED = "llm_failed"
 ERR_RATE_LIMITED = "rate_limited"
 ERR_NOT_DRAFT = "not_draft"
 ERR_NOT_FOUND = "not_found"
+ERR_NO_QUESTIONS = "no_questions"
+ERR_NO_CHANNEL = "no_channel"
+ERR_ALREADY_CLOSED = "already_closed"
+ERR_NOT_ACTIVE = "not_active"
+ERR_POST_FAILED = "post_failed"
 
 PLACEHOLDER_TITLE = "Чернетка"
 
@@ -131,3 +136,37 @@ async def _generate_into(db: Database, llm: LLM, survey: Survey) -> DraftOutcome
     log.info("draft #%d generated v%d with %d questions", survey.id, version, len(questions))
     return DraftOutcome(survey=await db.get_survey(survey.id), questions=questions,
                         notes=draft.cleanup_notes)
+
+
+# ---------- publishing & closing ----------
+async def check_can_publish(db: Database, survey_id: int) -> tuple[Survey | None, str | None]:
+    """Validate before posting anything to Discord, so a failed post changes nothing."""
+    survey = await db.get_survey(survey_id)
+    if err := _check_draft(survey):
+        return survey, err
+    if not await db.get_questions(survey_id):
+        return survey, ERR_NO_QUESTIONS
+    if not survey.public_channel_id:
+        return survey, ERR_NO_CHANNEL
+    return survey, None
+
+
+async def mark_published(db: Database, survey_id: int, public_message_id: int) -> Survey:
+    """Called only after the public message was posted successfully."""
+    await db.update_survey(survey_id, status="active", public_message_id=public_message_id)
+    log.info("survey #%d published (message %d)", survey_id, public_message_id)
+    return await db.get_survey(survey_id)  # type: ignore[return-value]
+
+
+async def close(db: Database, survey_id: int, guild_id: int) -> tuple[Survey | None, str | None]:
+    """Close an active survey of this guild. Drafts can't be closed (nothing to close)."""
+    survey = await db.get_survey(survey_id)
+    if survey is None or survey.guild_id != guild_id:
+        return None, ERR_NOT_FOUND
+    if survey.status == "closed":
+        return survey, ERR_ALREADY_CLOSED
+    if survey.status != "active":
+        return survey, ERR_NOT_ACTIVE
+    await db.close_survey(survey_id)
+    log.info("survey #%d closed", survey_id)
+    return await db.get_survey(survey_id), None
