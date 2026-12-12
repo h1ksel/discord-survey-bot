@@ -117,3 +117,16 @@ async def test_migration_adds_intro_to_old_db(tmp_path):
     await db.update_survey(s.id, intro="Про чергу")
     assert (await db.get_survey(s.id)).intro == "Про чергу"
     await db.close()
+
+
+async def test_migration_adds_undo_column(tmp_path):
+    import aiosqlite
+    path = str(tmp_path / "old2.db")
+    await (await Database.open(path)).close()
+    async with aiosqlite.connect(path) as conn:  # turn it into a DB from before undo existed
+        await conn.execute("ALTER TABLE sessions DROP COLUMN undo_json")
+        await conn.commit()
+    db = await Database.open(path)
+    cols = {r["name"] for r in await db._fetchall("PRAGMA table_info(sessions)")}
+    await db.close()
+    assert "undo_json" in cols

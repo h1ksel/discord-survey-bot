@@ -1,5 +1,6 @@
 """Interview service with a real (in-memory) DB: entry rules, resume, restart, closing."""
 import interview
+import texts
 from mock_llm import MockLLM
 
 LLM = MockLLM()
@@ -115,3 +116,65 @@ async def test_contradiction_flow_end_to_end(db, active_survey):
     assert answers[0].status == "full" and "щодня" in answers[0].answer_text
     assert answers[1].status == "full"  # minutes were kept provisionally
     assert r.next_question.order_index == 3
+
+
+# ---------- «Змінити попередню відповідь» ----------
+async def _fresh(db, session):
+    return await db.get_session_by_id(session.id)
+
+
+async def test_undo_replaces_previous_answer(db, active_survey):
+    session, _ = await interview.begin(db, active_survey, 42, "u", 900, "thread")
+    result = await interview.handle_text(db, LLM, session, "Ходжу щодня")
+    assert result.can_undo and result.next_question.order_index == 2
+
+    result = await interview.handle_text(db, LLM, await _fresh(db, session), "назад")
+    assert result.messages == [texts.UNDO_DONE] and result.next_question.order_index == 1
+    answers = await db.get_answers(session.id)
+    assert answers[0].status == "unanswered" and answers[0].answer_text is None
+
+    await interview.handle_text(db, LLM, await _fresh(db, session), "Двічі на тиждень ходжу")
+    answers = await db.get_answers(session.id)
+    assert answers[0].answer_text.lower().startswith("двічі") and answers[0].status == "full"
+    rows = await db._fetchall("SELECT COUNT(*) AS n FROM answers WHERE session_id = ?", (session.id,))
+    assert rows[0]["n"] == 3  # replaced in place, no duplicates
+
+
+async def test_undo_restores_followup_counter_and_slot_fill(db, active_survey):
+    session, _ = await interview.begin(db, active_survey, 42, "u", 900, "thread")
+    await interview.handle_text(db, LLM, session, "Ходжу щодня")
+    await interview.handle_text(db, LLM, await _fresh(db, session), "довго")  # follow-up 1 on Q2
+    assert (await db.get_answers(session.id))[1].followup_count == 1
+    await interview.handle_text(db, LLM, await _fresh(db, session), "назад")
+    q2 = (await db.get_answers(session.id))[1]
+    assert q2.followup_count == 0 and q2.status == "unanswered"
+    assert (await _fresh(db, session)).current_question_id == q2.question_id
+
+
+async def test_undo_only_one_level_and_nothing_at_start(db, active_survey):
+    session, _ = await interview.begin(db, active_survey, 42, "u", 900, "thread")
+    result = await interview.handle_text(db, LLM, session, "назад")
+    assert result.messages == [texts.UNDO_NOTHING] and result.next_question.order_index == 1
+    await interview.handle_text(db, LLM, await _fresh(db, session), "Ходжу щодня")
+    await interview.handle_button(db, await _fresh(db, session), "undo")
+    result = await interview.handle_button(db, await _fresh(db, session), "undo")
+    assert result.messages == [texts.UNDO_NOTHING]
+
+
+async def test_undo_after_finish_reopens_session(db, active_survey):
+    session, _ = await interview.begin(db, active_survey, 42, "u", 900, "thread")
+    for text in ["Ходжу щодня", "10 хвилин", "Одна каса працює"]:
+        result = await interview.handle_text(db, LLM, await _fresh(db, session), text)
+    assert result.finished and result.can_undo
+    result = await interview.handle_button(db, await _fresh(db, session), "undo")
+    s = await _fresh(db, session)
+    assert s.status == "in_progress" and result.next_question.order_index == 3
+    assert (await db.get_answers(session.id))[2].status == "unanswered"
+
+
+async def test_undo_skip(db, active_survey):
+    session, _ = await interview.begin(db, active_survey, 42, "u", 900, "thread")
+    await interview.handle_button(db, session, "skip")
+    await interview.handle_text(db, LLM, await _fresh(db, session), "назад")
+    assert (await db.get_answers(session.id))[0].status == "unanswered"
+    assert (await _fresh(db, session)).current_question_id == (await db.get_answers(session.id))[0].question_id

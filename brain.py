@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 # Fast-path commands handled without any LLM call (normalized, lowercase).
 STOP_WORDS = {"стоп", "stop", "зупинись", "зупинити", "досить"}
 SKIP_WORDS = {"пропустити", "пропусти", "пропускаю", "skip", "далі"}
+UNDO_WORDS = {"назад", "змінити", "змінити відповідь", "перезаписати", "виправити", "скасувати"}
 
 DONE_STATUSES = {"full", "skipped"}
 
@@ -50,17 +51,20 @@ class TurnResult:
     session_updates: dict = field(default_factory=dict)
     next_question: Question | None = None  # question to ask now (with Skip/Stop buttons)
     finished: bool = False
+    can_undo: bool = False  # show «Змінити попередню відповідь» (set by interview.py, not by the brain)
     admin_notes: list[tuple[int | None, str]] = field(default_factory=list)  # (question_id, note)
 
 
 # ---------- small pure helpers ----------
 def classify_command(text: str) -> str | None:
-    """'stop' / 'skip' for the fast path, else None. Ignores case and punctuation."""
+    """'stop' / 'skip' / 'undo' for the fast path, else None. Ignores case and punctuation."""
     normalized = re.sub(r"[^\w']+", " ", text.lower()).strip()
     if normalized in STOP_WORDS:
         return "stop"
     if normalized in SKIP_WORDS:
         return "skip"
+    if normalized in UNDO_WORDS:
+        return "undo"
     return None
 
 

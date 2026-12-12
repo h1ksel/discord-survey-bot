@@ -84,6 +84,7 @@ class Session(_FromRow):
     pending_clash_json: str | None
     created_at: str
     updated_at: str
+    undo_json: str | None = None  # snapshot to restore on «Змінити попередню відповідь»
 
     @property
     def pending_clash(self) -> dict | None:

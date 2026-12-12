@@ -18,7 +18,7 @@ import texts
 from brain import TurnResult
 from models import Session, Survey
 from permissions import is_admin, should_ignore_author
-from views.interview_view import build_question_view
+from views.interview_view import DONE_MESSAGE, build_done_view, build_question_view
 
 log = logging.getLogger(__name__)
 
@@ -31,12 +31,16 @@ _user_locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 # ---------- sending ----------
 async def send_turn(channel: discord.abc.Messageable, session: Session, result: TurnResult,
                     progress: interview.Progress) -> None:
-    """Send the reply texts, then the next question with Skip/Stop buttons."""
-    for msg in result.messages:
-        await channel.send(msg)
+    """Send the reply texts, then the next question with Skip/Stop(/Undo) buttons."""
+    for i, msg in enumerate(result.messages):
+        is_last = i == len(result.messages) - 1
+        if is_last and result.finished and result.can_undo:  # «Це все!» + chance to fix the last answer
+            await channel.send(msg, view=build_done_view(session.id))
+        else:
+            await channel.send(msg)
     if result.next_question:
         await channel.send(interview.render_question(result.next_question, progress),
-                           view=build_question_view(session.id, result.next_question.id))
+                           view=build_question_view(session.id, result.next_question.id, result.can_undo))
 
 
 async def _session_channel(bot: commands.Bot, session: Session, user: discord.abc.User):
@@ -149,7 +153,9 @@ async def handle_interview_button(interaction: discord.Interaction, action: str,
         if session is None or session.user_id != interaction.user.id:
             await interaction.response.send_message(texts.NOT_YOUR_SESSION, ephemeral=True)
             return
-        if session.status != "in_progress" or session.current_question_id != question_id:
+        live = session.status == "in_progress" and session.current_question_id == question_id
+        reopen = action == "undo" and session.status == "completed" and question_id == DONE_MESSAGE
+        if not (live or reopen):
             await interaction.response.send_message(texts.STALE_BUTTON, ephemeral=True)
             return
         await interaction.response.edit_message(view=None)  # remove buttons from this question

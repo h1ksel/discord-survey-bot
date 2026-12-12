@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     pending_clash_json  TEXT,
     created_at          TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at          TEXT    NOT NULL DEFAULT (datetime('now')),
+    undo_json           TEXT,
     UNIQUE (survey_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_channel ON sessions(channel_id, status);
@@ -126,6 +127,7 @@ _SURVEY_UPDATABLE = {
 }
 _SESSION_UPDATABLE = {
     "status", "current_question_id", "rephrase_count", "pending_clash_json", "channel_id", "channel_type",
+    "undo_json",
 }
 _ANSWER_UPDATABLE = {"answer_text", "status", "followup_count", "clash_count", "source"}
 
@@ -156,6 +158,10 @@ class Database:
             columns = {row["name"] for row in await cur.fetchall()}
         if "intro" not in columns:
             await conn.execute("ALTER TABLE surveys ADD COLUMN intro TEXT")
+        async with conn.execute("PRAGMA table_info(sessions)") as cur:
+            columns = {row["name"] for row in await cur.fetchall()}
+        if "undo_json" not in columns:
+            await conn.execute("ALTER TABLE sessions ADD COLUMN undo_json TEXT")
 
     async def close(self) -> None:
         await self.conn.close()
@@ -321,8 +327,9 @@ class Database:
         return [Session.from_row(r) for r in rows]
 
     async def update_session(self, session_id: int, **changes: Any) -> None:
-        if "pending_clash_json" in changes and isinstance(changes["pending_clash_json"], dict):
-            changes["pending_clash_json"] = json.dumps(changes["pending_clash_json"], ensure_ascii=False)
+        for col in ("pending_clash_json", "undo_json"):
+            if isinstance(changes.get(col), dict):
+                changes[col] = json.dumps(changes[col], ensure_ascii=False)
         await self._update("sessions", _SESSION_UPDATABLE, session_id, changes, touch=True)
 
     # ---------- answers ----------
