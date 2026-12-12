@@ -214,7 +214,7 @@ NOTE_FORWARD = "📥 **«{title}»**, питання {n}:\n> {note}\n— {who}"
 NOTE_ANON = "анонімний респондент"
 
 # --- /export CSV ---
-EXPORT_DESCRIPTION = "Вивантажити всі відповіді опитування в CSV (відкривається в Excel / Numbers)"
+EXPORT_DESCRIPTION = "Вивантажити відповіді: Excel з підсумком і CSV"
 EXPORT_PARAM = "опитування"
 EXPORT_PARAM_DESC = "Яке опитування вивантажити"
 EXPORT_NO_DATA = 'Опитування **«{title}»** ще ніхто не почав.'

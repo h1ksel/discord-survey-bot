@@ -60,6 +60,10 @@ class SurveyBot(commands.Bot):
             self.tree.copy_global_to(guild=guild)
             synced = await self.tree.sync(guild=guild)
             log.info("Synced %d commands to guild %s", len(synced), self.config.dev_guild_id)
+            # Remove old global copies (e.g. from a run without DEV_GUILD_ID): otherwise Discord
+            # shows every such command twice on this server.
+            self.tree.clear_commands(guild=None)
+            await self.tree.sync()
         else:
             synced = await self.tree.sync()
             log.info("Synced %d global commands (may take a while to appear)", len(synced))
