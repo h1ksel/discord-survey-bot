@@ -1,6 +1,7 @@
 """/setup: create the base server layout (role, categories, channels) after a confirmation.
 
-Idempotent: existing items are found by normalised name and reused, never changed or deleted.
+Idempotent: existing items are found by normalised name and reused, never deleted. In our own
+existing categories/channels the permission overwrites the bot needs are restored.
 What to create lives in server_layout.py; this file only talks to Discord.
 """
 from __future__ import annotations
@@ -36,6 +37,21 @@ def _missing_permissions(guild: discord.Guild) -> list[str]:
 def _overwrites(spec: layout.Overwrites, guild: discord.Guild, role: discord.Role) -> dict:
     targets = {"everyone": guild.default_role, "organizers": role, "bot": guild.me}
     return {targets[who]: discord.PermissionOverwrite(**rules) for who, rules in spec.items()}
+
+
+async def _repair(channel, spec: layout.Overwrites, guild: discord.Guild, role: discord.Role, reason: str) -> bool:
+    """Bring an existing channel's overwrites back to what the bot needs. True if something changed."""
+    targets = {"everyone": guild.default_role, "organizers": role, "bot": guild.me}
+    current = {who: {perm: getattr(channel.overwrites_for(targets[who]), perm) for perm in rules}
+               for who, rules in spec.items()}
+    fixes = layout.overwrite_fixes(current, spec)
+    for who, rules in fixes.items():
+        overwrite = channel.overwrites_for(targets[who])  # keep what the admin set by hand
+        overwrite.update(**rules)
+        await channel.set_permissions(targets[who], overwrite=overwrite, reason=reason)
+    if fixes:
+        log.info("/setup repaired overwrites of %r: %s", channel.name, fixes)
+    return bool(fixes)
 
 
 def _find(items, name: str):
@@ -96,7 +112,8 @@ async def apply_layout(bot: commands.Bot, guild: discord.Guild) -> str:
                     cat_spec.name, overwrites=_overwrites(cat_spec.overwrites, guild, role), reason=reason)
                 lines.append(texts.SETUP_LINE_CREATED.format(name=category.name))
             else:
-                lines.append(texts.SETUP_LINE_EXISTS.format(name=category.name))
+                fixed = await _repair(category, cat_spec.overwrites, guild, role, reason)
+                lines.append((texts.SETUP_LINE_FIXED if fixed else texts.SETUP_LINE_EXISTS).format(name=category.name))
             for ch_spec in cat_spec.channels:
                 current = ch_spec.name
                 channel = _find(category.text_channels, ch_spec.name)  # only inside OUR category
@@ -107,7 +124,9 @@ async def apply_layout(bot: commands.Bot, guild: discord.Guild) -> str:
                     created_channels[ch_spec.key] = channel
                     lines.append(texts.SETUP_LINE_CREATED.format(name=f"#{channel.name}"))
                 else:
-                    lines.append(texts.SETUP_LINE_EXISTS.format(name=f"#{channel.name}"))
+                    fixed = await _repair(channel, ch_spec.overwrites, guild, role, reason)
+                    lines.append((texts.SETUP_LINE_FIXED if fixed else texts.SETUP_LINE_EXISTS)
+                                 .format(name=f"#{channel.name}"))
                 channels[ch_spec.key] = channel
     except discord.HTTPException as exc:  # Forbidden is a subclass
         log.warning("/setup failed at %r in guild %s: %s", current, guild.id, exc)
