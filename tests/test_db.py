@@ -49,6 +49,8 @@ async def test_one_session_per_user_per_survey(db):
     await db.create_session(**kwargs)
     with pytest.raises(sqlite3.IntegrityError):
         await db.create_session(**kwargs)
+    # connection is still healthy after the failed insert
+    assert len(await db.list_sessions(survey.id)) == 1
 
 
 async def test_session_starts_with_unanswered_rows(db):
