@@ -1,6 +1,7 @@
-"""Admin slash commands: /ping, /survey, /close. Plus /participate for everyone."""
+"""Admin slash commands: /ping, /survey, /close, /summary. Plus /participate for everyone."""
 from __future__ import annotations
 
+import io
 import logging
 
 import discord
@@ -9,7 +10,9 @@ from discord.ext import commands
 
 import audio
 import drafts
+import summary
 import texts
+from llm import LLMRateLimited
 from views.common import ensure_admin
 from views.modals import SurveyMaterialModal, send_new_draft
 from views.public_view import build_closed_embed, build_take_view
@@ -104,6 +107,41 @@ class AdminCog(commands.Cog):
     async def _close_autocomplete(self, interaction: discord.Interaction, current: str):
         """Suggest active surveys by id/title as the admin types."""
         surveys = await self.bot.db.list_surveys(interaction.guild_id, status="active")
+        return [app_commands.Choice(name=f"#{s.id} · {s.title}"[:100], value=s.id)
+                for s in surveys if current.lower() in f"{s.id} {s.title}".lower()][:25]
+
+    # ---------- /summary ----------
+    @app_commands.command(name="summary", description=texts.SUMMARY_DESCRIPTION)
+    @app_commands.guild_only()
+    @app_commands.rename(survey_id=texts.SUMMARY_PARAM)
+    @app_commands.describe(survey_id=texts.SUMMARY_PARAM_DESC)
+    async def summary_cmd(self, interaction: discord.Interaction, survey_id: int) -> None:
+        """Short summary in the message, full report as a .md file (no 2000-char limit)."""
+        if not await ensure_admin(interaction):
+            return
+        survey = await self.bot.db.get_survey(survey_id)
+        if survey is None or survey.guild_id != interaction.guild_id:
+            await interaction.response.send_message(texts.ERRORS["not_found"], ephemeral=True)
+            return
+        if survey.status == "draft":
+            await interaction.response.send_message(texts.SUMMARY_NOT_PUBLISHED, ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)  # several Gemini calls
+        try:
+            report = await summary.build_report(self.bot.db, self.bot.llm, survey)
+        except LLMRateLimited:
+            await interaction.followup.send(texts.ERRORS["rate_limited"], ephemeral=True)
+            return
+        if report is None:
+            await interaction.followup.send(texts.SUMMARY_NO_ANSWERS.format(title=survey.title), ephemeral=True)
+            return
+        file = discord.File(io.BytesIO(report.markdown.encode("utf-8")), filename=f"pidsumok_{survey.id}.md")
+        await interaction.followup.send(report.short, file=file, ephemeral=True)
+
+    @summary_cmd.autocomplete("survey_id")
+    async def _summary_autocomplete(self, interaction: discord.Interaction, current: str):
+        """Published and closed surveys (drafts have no answers)."""
+        surveys = [s for s in await self.bot.db.list_surveys(interaction.guild_id) if s.status != "draft"]
         return [app_commands.Choice(name=f"#{s.id} · {s.title}"[:100], value=s.id)
                 for s in surveys if current.lower() in f"{s.id} {s.title}".lower()][:25]
 

@@ -169,3 +169,35 @@ CLASH_ASK = ("Хочу записати правильно: раніше ви н
              "Що з цього вірно або як буває частіше?")
 CLASH_THANKS = "Дякую, що уточнили! Виправив."
 CLASH_ACCEPT_LATEST = "Добре, запишу останній варіант. Рухаємося далі."
+
+# --- /summary report ---
+SUMMARY_DESCRIPTION = "Підсумок опитування: статистика, головні теми, цитати, рекомендації"
+SUMMARY_PARAM = "опитування"
+SUMMARY_PARAM_DESC = "Для якого опитування зробити підсумок"
+SUMMARY_NO_ANSWERS = "У опитуванні **«{title}»** ще немає жодної відповіді — підсумовувати поки нічого."
+SUMMARY_NOT_PUBLISHED = "Підсумок доступний лише для опублікованих або закритих опитувань."
+SUMMARY_SHORT = ("📊 **Підсумок опитування «{title}»**\n{participants}\n\n{executive}\n\n"
+                 "Повний звіт — у файлі нижче 👇")
+REPORT_TITLE = "# Підсумок опитування «{title}»"
+REPORT_META = "Статус: {status} · Анонімне: {anon} · Питань: {count}"
+REPORT_STATUS = {"active": "триває", "closed": "закрите", "draft": "чернетка"}
+REPORT_YES, REPORT_NO = "так", "ні"
+REPORT_PARTICIPANTS_H = "## Учасники"
+REPORT_PARTICIPANTS = "Почали: **{started}** · Завершили: **{completed}** · Зупинилися: **{stopped}** · Ще проходять: **{in_progress}**"
+REPORT_MAIN_H = "## Головне"
+REPORT_QUESTION_H = "## Питання {n}. {text}"
+REPORT_QUESTION_STATS = ("Відповіли: **{answered}** (повністю {full}, частково {partial}) · "
+                         "Пропустили: **{skipped}** · Без відповіді: **{unanswered}**")
+REPORT_FINDINGS_H = "**Висновки**"
+REPORT_THEMES_H = "**Теми**"
+REPORT_THEME = "- {theme} — {n} відп."
+REPORT_DISAGREE_H = "**Розбіжності**"
+REPORT_QUOTES_H = "**Цитати**"
+REPORT_QUOTE = "> «{text}»"
+REPORT_OPEN_H = "**Що залишилося незрозумілим**"
+REPORT_NO_TEXT = "_Текстових відповідей немає._"
+REPORT_AI_FAILED = "_ШІ не зміг підсумувати це питання — наведено лише статистику._"
+REPORT_RECS_H = "## Рекомендації"
+REPORT_NOTES_H = "## Запитання респондентів до організаторів"
+REPORT_FOOTER = "_Усі числа пораховано програмою, не ШІ. Цитати перевірено дослівно._"
+REPORT_NO_OVERALL = "_Загальний підсумок ШІ недоступний — дивіться розділи за питаннями._"

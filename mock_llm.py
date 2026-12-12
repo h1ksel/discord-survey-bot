@@ -11,7 +11,7 @@ import re
 from llm import EditResult
 from models import Answer, NewQuestion, Question
 from schemas import (ClashResolution, Contradiction, CorrectedAnswer, ExtractedAnswer, QuestionDraft,
-                     ReplyAnalysis, SurveyDraft, Transcript)
+                     OverallSummary, QuestionSummary, Quote, ReplyAnalysis, SurveyDraft, Theme, Transcript)
 
 log = logging.getLogger(__name__)
 
@@ -23,6 +23,23 @@ _ORDINALS = {"перш": 1, "друг": 2, "трет": 3, "четверт": 4, "
 
 
 class MockLLM:
+    async def summarize_question(self, payload: dict) -> QuestionSummary:
+        """One theme with every answer; the first 4 words of the first answer as a quote."""
+        answers = payload["answers"]
+        first = answers[0]
+        return QuestionSummary(
+            question_id=payload["question"]["id"],
+            key_findings=["[MOCK] Тестовий підсумок без ШІ."],
+            themes=[Theme(theme="Усі відповіді", supporting_answer_ids=[a["answer_id"] for a in answers])],
+            disagreements=[],
+            quotes=[Quote(answer_id=first["answer_id"], text=" ".join(first["text"].split()[:4]))],
+            open_issues=[],
+        )
+
+    async def summarize_overall(self, payload: dict) -> OverallSummary:
+        return OverallSummary(executive_summary="[MOCK] Загальний підсумок без ШІ (MOCK_LLM=1).",
+                              recommendations=["[MOCK] Увімкніть Gemini, щоб отримати справжні рекомендації."])
+
     async def transcribe_audio(self, data: bytes, mime_type: str) -> Transcript:
         """Tests pass UTF-8 text as fake audio; real audio in mock mode becomes a neutral phrase."""
         try:
