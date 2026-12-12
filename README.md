@@ -21,6 +21,10 @@ python3 main.py
 2. **OAuth2 → URL Generator**: scopes `bot` + `applications.commands`; права: Send Messages, Embed Links, Attach Files, Create Private Threads, Send Messages in Threads, Read Message History.
 3. Укажіть `DEV_GUILD_ID` у `.env` — тоді слеш-команди з'являться на вашому сервері одразу.
 
+## Де проходить інтерв'ю
+
+`INTERVIEW_MODE=thread` (за замовчуванням): бот створює **приватну гілку** в каналі опитування, куди додано лише респондента. Якщо не вийшло — пише в особисті. `INTERVIEW_MODE=dm`: навпаки, спершу особисті, гілка — запасний варіант. Для гілок боту потрібне право **Create Private Threads**.
+
 ## Команди
 
 | Команда | Хто | Що робить |

@@ -1,4 +1,4 @@
-"""Respondent side: starting/resuming interviews and handling their messages.
+"""Respondent side: starting/resuming interviews (private thread or DM) and handling messages.
 
 Discord I/O only; all decisions live in interview.py / brain.py.
 """
@@ -80,17 +80,19 @@ async def start_interview_from_button(interaction: discord.Interaction, survey_i
 
 
 async def _start_new(interaction: discord.Interaction, survey: Survey, total: int) -> None:
-    """DM first; if DMs are closed -> private thread with only this user."""
+    """Open the interview where INTERVIEW_MODE says (thread by default); the other place is the fallback."""
     bot, user = interaction.client, interaction.user
     db = bot.db  # type: ignore[attr-defined]
 
-    channel, channel_type = None, "dm"
-    try:
-        channel = await user.create_dm()
-        await channel.send(interview.onboarding_text(survey, total, in_thread=False))
-    except discord.Forbidden:
-        log.info("DMs closed for %s -> private thread", user.id)
-        channel, channel_type = await _create_private_thread(bot, survey, user, total)
+    order = ["thread", "dm"] if bot.config.interview_mode == "thread" else ["dm", "thread"]
+    channel, channel_type = None, None
+    for place in order:
+        channel = await (_create_private_thread(bot, survey, user, total) if place == "thread"
+                         else _open_dm(user, survey, total))
+        if channel is not None:
+            channel_type = place
+            break
+        log.info("could not open %s for %s, trying the next option", place, user.id)
     if channel is None:
         await interaction.followup.send(texts.TAKE_FAILED, ephemeral=True)
         return
@@ -106,6 +108,16 @@ async def _start_new(interaction: discord.Interaction, survey: Survey, total: in
     await interaction.followup.send(reply, ephemeral=True)
 
 
+async def _open_dm(user, survey: Survey, total: int):
+    """Returns the DM channel, or None if the user's DMs are closed."""
+    try:
+        channel = await user.create_dm()
+        await channel.send(interview.onboarding_text(survey, total, in_thread=False))
+        return channel
+    except discord.Forbidden:
+        return None
+
+
 async def _create_private_thread(bot, survey: Survey, user, total: int):
     try:
         parent = bot.get_channel(survey.public_channel_id) or await bot.fetch_channel(survey.public_channel_id)
@@ -113,10 +125,10 @@ async def _create_private_thread(bot, survey: Survey, user, total: int):
                                             type=discord.ChannelType.private_thread, invitable=False)
         await thread.add_user(user)
         await thread.send(f"{user.mention}\n" + interview.onboarding_text(survey, total, in_thread=True))
-        return thread, "thread"
-    except discord.HTTPException as exc:
+        return thread
+    except discord.HTTPException as exc:  # e.g. missing "Create Private Threads" permission
         log.warning("private thread for survey #%d failed: %s", survey.id, exc)
-        return None, "thread"
+        return None
 
 
 # ---------- Skip / Stop buttons ----------

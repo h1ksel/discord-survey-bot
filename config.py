@@ -13,6 +13,8 @@ from dotenv import load_dotenv
 MAX_FOLLOWUPS = 2
 MAX_REPHRASES = 2
 
+INTERVIEW_MODES = frozenset({"thread", "dm"})
+
 LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 
 
@@ -31,6 +33,7 @@ class Config:
     mock_llm: bool
     db_path: str
     log_level: str
+    interview_mode: str = "thread"  # where interviews run first: private thread or DM
 
 
 def _parse_int(name: str, raw: str | None) -> int | None:
@@ -69,6 +72,10 @@ def load_config(env: dict[str, str] | None = None) -> Config:
     if log_level not in LOG_LEVELS:
         raise ConfigError(f"LOG_LEVEL must be one of {sorted(LOG_LEVELS)}, got: {log_level!r}")
 
+    interview_mode = (env.get("INTERVIEW_MODE") or "thread").strip().lower()
+    if interview_mode not in INTERVIEW_MODES:
+        raise ConfigError(f"INTERVIEW_MODE must be 'thread' or 'dm', got: {interview_mode!r}")
+
     return Config(
         discord_token=token,
         admin_role_id=_parse_int("ADMIN_ROLE_ID", env.get("ADMIN_ROLE_ID")),
@@ -79,4 +86,5 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         mock_llm=(env.get("MOCK_LLM") or "1").strip() == "1",
         db_path=(env.get("DB_PATH") or "survey.db").strip(),
         log_level=log_level,
+        interview_mode=interview_mode,
     )

@@ -179,7 +179,7 @@ async def _publish(interaction: discord.Interaction, survey_id: int) -> None:
         channel_mention = f"<#{survey.public_channel_id}>"
         try:
             channel = bot.get_channel(survey.public_channel_id) or await bot.fetch_channel(survey.public_channel_id)
-            public_msg = await channel.send(embed=build_public_embed(survey, len(questions)),
+            public_msg = await channel.send(embed=build_public_embed(survey, len(questions), bot.config.interview_mode),
                                             view=build_take_view([survey_id]))
         except discord.HTTPException as exc:  # Forbidden / NotFound are subclasses
             log.warning("publish #%d failed: %s", survey_id, exc)

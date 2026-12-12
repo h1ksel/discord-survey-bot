@@ -11,12 +11,13 @@ CLOSED_COLOR = discord.Color.dark_grey()
 MINUTES_PER_QUESTION = 1.5  # rough estimate shown to respondents
 
 
-def build_public_embed(survey: Survey, question_count: int) -> discord.Embed:
+def build_public_embed(survey: Survey, question_count: int, interview_mode: str = "thread") -> discord.Embed:
     minutes = max(2, round(question_count * MINUTES_PER_QUESTION))
     embed = discord.Embed(
         title=texts.PUBLIC_TITLE.format(title=survey.title)[:256],
         description=texts.PUBLIC_DESCRIPTION.format(
-            intro=survey.intro or texts.DEFAULT_INTRO, count=question_count, minutes=minutes,
+            intro=survey.intro or texts.DEFAULT_INTRO, count=question_count,
+            how=texts.PUBLIC_HOW_THREAD if interview_mode == "thread" else texts.PUBLIC_HOW_DM, minutes=minutes,
             anon_line=texts.ANON_LINE_YES if survey.is_anonymous else texts.ANON_LINE_NO),
         color=PUBLIC_COLOR,
     )
