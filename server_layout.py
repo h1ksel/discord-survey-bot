@@ -26,8 +26,7 @@ _PUBLIC_POSTS: Overwrites = {
 _READ_ONLY: Overwrites = {
     "everyone": {"view_channel": True, "read_message_history": True, "send_messages": False},
     "organizers": {"send_messages": True},
-    "bot": {"view_channel": True, "send_messages": True, "embed_links": True,
-            "read_message_history": True},  # to find and edit its pinned welcome
+    "bot": {"view_channel": True, "send_messages": True, "embed_links": True},
 }
 _ORGANIZERS_ONLY: Overwrites = {
     "everyone": {"view_channel": False},
