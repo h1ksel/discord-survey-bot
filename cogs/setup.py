@@ -54,6 +54,26 @@ async def _repair(channel, spec: layout.Overwrites, guild: discord.Guild, role: 
     return bool(fixes)
 
 
+def welcome_text(bot: commands.Bot, surveys: discord.TextChannel) -> str:
+    text = texts.SETUP_WELCOME.format(surveys=surveys.mention)
+    return text if bot.config.open_access else text + texts.SETUP_WELCOME_ORGANIZERS
+
+
+async def _post_welcome(bot: commands.Bot, how: discord.TextChannel, surveys: discord.TextChannel,
+                        reason: str) -> bool:
+    """Edit the bot's pinned welcome in #як-це-працює, or post and pin it. True if anything changed."""
+    text = welcome_text(bot, surveys)
+    async for message in how.pins(limit=50):
+        if message.author.id == how.guild.me.id:
+            if message.content == text:
+                return False
+            await message.edit(content=text)
+            return True
+    welcome = await how.send(text)
+    await welcome.pin(reason=reason)
+    return True
+
+
 def _find(items, name: str):
     return next((x for x in items if layout.norm(x.name) == layout.norm(name)), None)
 
@@ -92,7 +112,7 @@ async def apply_layout(bot: commands.Bot, guild: discord.Guild) -> str:
     """Create what is missing; return a Ukrainian report."""
     if missing := _missing_permissions(guild):  # permissions could have changed since the plan
         return texts.SETUP_MISSING_PERMS.format(perms=", ".join(missing))
-    lines, created_channels = [], {}
+    lines = []
     reason = "/setup: survey bot layout"
     current = texts.SETUP_ROLE_NAME
     try:
@@ -121,7 +141,6 @@ async def apply_layout(bot: commands.Bot, guild: discord.Guild) -> str:
                     channel = await category.create_text_channel(
                         ch_spec.name, topic=ch_spec.topic,
                         overwrites=_overwrites(ch_spec.overwrites, guild, role), reason=reason)
-                    created_channels[ch_spec.key] = channel
                     lines.append(texts.SETUP_LINE_CREATED.format(name=f"#{channel.name}"))
                 else:
                     fixed = await _repair(channel, ch_spec.overwrites, guild, role, reason)
@@ -132,13 +151,11 @@ async def apply_layout(bot: commands.Bot, guild: discord.Guild) -> str:
         log.warning("/setup failed at %r in guild %s: %s", current, guild.id, exc)
         return texts.SETUP_FAILED.format(name=current, error=exc.text or exc.status)
 
-    if "how" in created_channels:  # welcome only into a freshly created channel: no duplicates
-        try:
-            welcome = await created_channels["how"].send(
-                texts.SETUP_WELCOME.format(surveys=channels["surveys"].mention))
-            await welcome.pin(reason=reason)
-        except discord.HTTPException:
-            lines.append(texts.SETUP_PIN_FAILED)
+    try:  # one pinned welcome: edited in place on every /setup, so the text never goes stale
+        if await _post_welcome(bot, channels["how"], channels["surveys"], reason):
+            lines.append(texts.SETUP_LINE_WELCOME.format(name=f"#{channels['how'].name}"))
+    except discord.HTTPException:
+        lines.append(texts.SETUP_PIN_FAILED)
 
     await bot.db.save_guild_settings(
         guild.id, organizer_role_id=role.id, survey_channel_id=channels["surveys"].id,

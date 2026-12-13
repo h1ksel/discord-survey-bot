@@ -73,3 +73,16 @@ def test_survey_channel_lets_bot_run_private_threads():
     bot = sl.LAYOUT[0].channels[0].overwrites["bot"]
     for perm in ("view_channel", "send_messages", "create_private_threads", "send_messages_in_threads"):
         assert bot[perm] is True
+
+
+def test_welcome_lists_commands_and_participation_words():
+    text = texts.SETUP_WELCOME.format(surveys="#опитування")
+    for must in ("/participate", "/survey", "/summary", "/export", "/close", "/setup", "/ping",
+                 "«пропустити»", "«стоп»", "«назад»", "#опитування"):
+        assert must in text
+    assert len(text) < 2000 - len(texts.SETUP_WELCOME_ORGANIZERS)  # one Discord message
+
+
+def test_bot_can_read_pins_in_read_only_channels():
+    how = sl.LAYOUT[0].channels[1].overwrites["bot"]
+    assert how["read_message_history"] is True
