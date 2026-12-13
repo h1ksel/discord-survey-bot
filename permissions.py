@@ -15,6 +15,10 @@ def is_admin(user: Any, config: Config, organizer_role_id: int | None = None) ->
 
     organizer_role_id: the «Організатор опитувань» role created by /setup for this guild.
     """
+    # 0. Test/demo mode: everyone may create and manage surveys.
+    if config.open_access:
+        return True
+
     # 1. Explicit whitelist works everywhere, including DMs.
     if user.id in config.admin_user_ids:
         return True

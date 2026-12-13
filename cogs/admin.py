@@ -180,6 +180,8 @@ class AdminCog(commands.Cog):
         settings = await self.bot.db.get_guild_settings(interaction.guild_id)
         channel_id = settings.get("reports_channel_id")
         channel = self.bot.get_channel(channel_id) if channel_id else None
+        if channel is not None and not channel.permissions_for(interaction.user).view_channel:
+            channel = None  # e.g. OPEN_ACCESS: a member who can't see #підсумки gets the files privately
         if channel is not None:
             try:
                 await channel.send(f"{content}\n-# {texts.REPORT_REQUESTED_BY.format(user=interaction.user.mention)}",

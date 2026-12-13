@@ -47,3 +47,9 @@ def test_organizer_role_from_setup_grants_admin():
     assert is_admin(member(role_ids=[900]), cfg, organizer_role_id=900)
     assert not is_admin(member(role_ids=[900]), cfg)
     assert not is_admin(member(role_ids=[1]), cfg, organizer_role_id=900)
+
+
+def test_open_access_makes_everyone_admin():
+    open_cfg = load_config({"DISCORD_TOKEN": "x", "OPEN_ACCESS": "1"})
+    assert is_admin(member(), open_cfg) and is_admin(NS(id=99), open_cfg)
+    assert not load_config({"DISCORD_TOKEN": "x"}).open_access  # off by default

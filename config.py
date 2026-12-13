@@ -36,6 +36,7 @@ class Config:
     db_path: str
     log_level: str
     interview_mode: str = "thread"  # where interviews run first: private thread or DM
+    open_access: bool = False  # OPEN_ACCESS=1: everyone has organizer rights (testing / demo only)
 
 
 def _parse_int(name: str, raw: str | None) -> int | None:
@@ -91,6 +92,7 @@ def load_config(env: dict[str, str] | None = None) -> Config:
         db_path=resolve_db_path((env.get("DB_PATH") or "survey.db").strip()),
         log_level=log_level,
         interview_mode=interview_mode,
+        open_access=(env.get("OPEN_ACCESS") or "0").strip() == "1",
     )
 
 
